@@ -38,7 +38,7 @@ class SyncRunner:
         )
         temporary.replace(path)
 
-    def run(self):
+    def run(self, dry_run=None):
         if not self.lock.acquire(blocking=False):
             return False
         try:
@@ -52,7 +52,7 @@ class SyncRunner:
                 "errors": [],
                 "message": "Синхронизация выполняется.",
             })
-            result = run_sync(config)
+            result = run_sync(config, dry_run=dry_run)
             self._save_state(result)
             return True
         finally:
@@ -62,7 +62,8 @@ class SyncRunner:
         if self.lock.locked():
             return False
         thread = threading.Thread(
-            target=self.run, name="manual-sync", daemon=True
+            target=self.run, kwargs={"dry_run": True},
+            name="manual-dry-run-check", daemon=True
         )
         thread.start()
         return True
@@ -72,7 +73,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--once", action="store_true",
-        help="выполнить один проход и завершить работу",
+        help="выполнить один безопасный проход без PUT-запросов и завершить работу",
     )
     args = parser.parse_args()
     setup_logging()
@@ -80,7 +81,7 @@ def main():
     runner = SyncRunner()
 
     if args.once:
-        runner.run()
+        runner.run(dry_run=True)
         return
 
     from app.status_page import StatusServer
@@ -96,6 +97,7 @@ def main():
 
     try:
         while True:
+            # Scheduled runs use the configured two-key write authorization.
             runner.run()
             time.sleep(config.INTERVAL)
     except KeyboardInterrupt:
