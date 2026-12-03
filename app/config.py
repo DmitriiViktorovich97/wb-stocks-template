@@ -22,6 +22,15 @@ def env(name, default=None, required=False):
     return value
 
 
+def env_bool(name, default):
+    value = str(env(name, default)).strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise SystemExit(f"Настройка {name} должна быть true или false")
+
+
 _load_dotenv()
 
 TOKEN = env("WB_TOKEN", required=True)
@@ -35,7 +44,8 @@ STATUS_PORT = int(env("STATUS_PORT", "8080"))
 LOG_FILE = env("LOG_FILE", "./logs/sync.log")
 STATE_FILE = env("STATE_FILE", "./state.json")
 REQUEST_TIMEOUT = int(env("REQUEST_TIMEOUT", "30"))
-DRY_RUN = env("DRY_RUN", "true").lower() in ("1", "true", "yes", "on")
+DRY_RUN = env_bool("DRY_RUN", "true")
+ALLOW_REAL_WRITES = env_bool("ALLOW_REAL_WRITES", "false")
 
 if INTERVAL < 1:
     raise SystemExit("INTERVAL_SECONDS должен быть больше 0")
