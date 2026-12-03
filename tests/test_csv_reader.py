@@ -89,5 +89,53 @@ class CsvReaderTests(unittest.TestCase):
         wb_client.assert_not_called()
 
 
+    def test_missing_csv_stops_before_wb_client_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = SimpleNamespace(
+                STOCKS_CSV=str(Path(directory) / "missing.csv"),
+                TOKEN="not-a-real-token",
+                MARKETPLACE_URL="https://marketplace-api.essentq.ru",
+                CONTENT_URL="https://content-api.essentq.ru",
+                REQUEST_TIMEOUT=1,
+                WAREHOUSE_ID="0",
+                DRY_RUN=False,
+                ALLOW_REAL_WRITES=True,
+            )
+            with patch("app.sync.WBClient") as wb_client:
+                result = run_sync(config, logging.getLogger("test-sync"))
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["updated"], 0)
+        self.assertEqual(result["total"], 0)
+        self.assertIn("не найден", result["errors"][0])
+        wb_client.assert_not_called()
+
+    def test_explicit_dry_run_never_sends_stock_put(self):
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path = Path(directory) / "stocks.csv"
+            csv_path.write_text("баркод;остаток\\n123456;5\\n", encoding="utf-8")
+            config = SimpleNamespace(
+                STOCKS_CSV=str(csv_path),
+                TOKEN="not-a-real-token",
+                MARKETPLACE_URL="https://marketplace-api.essentq.ru",
+                CONTENT_URL="https://content-api.essentq.ru",
+                REQUEST_TIMEOUT=1,
+                WAREHOUSE_ID="0",
+                DRY_RUN=False,
+                ALLOW_REAL_WRITES=True,
+            )
+            with patch("app.sync.WBClient") as wb_client_class:
+                client = wb_client_class.return_value
+                client.get_barcode_map.return_value = {"123456": 1001}
+                result = run_sync(
+                    config, logging.getLogger("test-sync"), dry_run=True
+                )
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["updated"], 0)
+        self.assertEqual(result["total"], 1)
+        client.update_stock.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
