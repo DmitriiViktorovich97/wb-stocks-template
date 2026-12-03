@@ -1,0 +1,73 @@
+name: Check WB token and warehouses
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check token and list warehouses (read-only)
+        env:
+          WB_TOKEN: ${{ secrets.WB_TOKEN }}
+          WB_MARKETPLACE_URL: https://marketplace-api.essentq.ru
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          token = os.environ.get("WB_TOKEN", "").strip()
+          if not token:
+              print("ERROR: GitHub Secret WB_TOKEN is empty or unavailable.")
+              sys.exit(1)
+
+          url = os.environ["WB_MARKETPLACE_URL"].rstrip("/") + "/api/v3/warehouses"
+          request = urllib.request.Request(
+              url,
+              headers={"Authorization": token, "Accept": "application/json"},
+              method="GET",
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  status = response.status
+                  body = response.read().decode("utf-8", errors="replace")
+          except urllib.error.HTTPError as error:
+              status = error.code
+              body = error.read().decode("utf-8", errors="replace")
+          except Exception as error:
+              print(f"NETWORK ERROR: {type(error).__name__}: {error}")
+              sys.exit(1)
+
+          print(f"HTTP status: {status}")
+          if status != 200:
+              safe_body = body.replace(token, "[REDACTED]")
+              print("API response:", safe_body[:1500])
+              sys.exit(1)
+
+          try:
+              data = json.loads(body)
+          except json.JSONDecodeError:
+              print("ERROR: API returned non-JSON response.")
+              print(body[:500])
+              sys.exit(1)
+
+          if not isinstance(data, list):
+              print("Unexpected response format:")
+              print(json.dumps(data, ensure_ascii=False)[:1500])
+              sys.exit(1)
+
+          print(f"Warehouses found: {len(data)}")
+          for warehouse in data:
+              if isinstance(warehouse, dict):
+                  print(json.dumps({
+                      "id": warehouse.get("id"),
+                      "name": warehouse.get("name"),
+                  }, ensure_ascii=False))
+          PY
