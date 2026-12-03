@@ -15,7 +15,7 @@ class WriteAuthorizationTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         csv_path = Path(temp.name) / "stocks.csv"
-        csv_path.write_text("баркод;остаток\\n123456;5\\n", encoding="utf-8")
+        csv_path.write_text("баркод;остаток\n123456;5\n", encoding="utf-8")
         config = SimpleNamespace(
             STOCKS_CSV=str(csv_path),
             TOKEN="test-token",
@@ -73,13 +73,13 @@ class TokenLoggingTests(unittest.TestCase):
             response = SimpleNamespace(
                 status_code=200,
                 ok=True,
-                text='{"ok":true}',
+                text='{"echo":"super-secret-token"}',
                 headers={"Content-Type": "application/json"},
             )
             with patch.object(client.session, "request", return_value=response):
                 client.request("GET", "https://marketplace.example/test")
 
-        output = "\\n".join(captured.output)
+        output = "\n".join(captured.output)
         self.assertNotIn("super-secret-token", output)
         self.assertIn("***REDACTED***", output)
 
