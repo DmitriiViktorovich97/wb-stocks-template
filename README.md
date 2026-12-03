@@ -17,16 +17,16 @@
 
 ```powershell
 py -3 -m venv .venv
-.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
 # Заполнить .env своими настройками и токеном
-.\\.venv\\Scripts\\python.exe main.py
+.\.venv\Scripts\python.exe main.py
 ```
 
 После первоначальной установки и заполнения `.env` для обычного запуска достаточно одной команды:
 
 ```powershell
-.\\.venv\\Scripts\\python.exe main.py
+.\.venv\Scripts\python.exe main.py
 ```
 
 После запуска веб-страница доступна только на этом компьютере по адресу http://localhost:8080 (порт настраивается через STATUS_PORT; сервер привязан к 127.0.0.1 и не доступен из локальной сети). Сервис сразу выполняет первый проход, затем повторяет синхронизацию с интервалом INTERVAL_SECONDS.
