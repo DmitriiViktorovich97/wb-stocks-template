@@ -113,7 +113,7 @@ class CsvReaderTests(unittest.TestCase):
     def test_explicit_dry_run_never_sends_stock_put(self):
         with tempfile.TemporaryDirectory() as directory:
             csv_path = Path(directory) / "stocks.csv"
-            csv_path.write_text("баркод;остаток\\n123456;5\\n", encoding="utf-8")
+            csv_path.write_text("баркод;остаток\n123456;5\n", encoding="utf-8")
             config = SimpleNamespace(
                 STOCKS_CSV=str(csv_path),
                 TOKEN="not-a-real-token",
