@@ -45,10 +45,10 @@ class CsvReaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             sanitized = Path(directory) / "stocks.valid.csv"
             sanitized.write_text(
-                "\\n".join(
+                "\n".join(
                     line for number, line in enumerate(source_lines, start=1)
                     if number not in excluded_lines
-                ) + "\\n",
+                ) + "\n",
                 encoding="utf-8",
             )
             stocks = read_stocks(sanitized)
