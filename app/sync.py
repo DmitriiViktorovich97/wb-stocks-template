@@ -86,11 +86,13 @@ def run_sync(config, logger=None, dry_run=None):
 
     # Manual checks and --once can force dry_run=True. Scheduled writes require
     # BOTH DRY_RUN=false and ALLOW_REAL_WRITES=true (two explicit opt-ins).
-    if dry_run is None:
-        dry_run = (
-            getattr(config, "DRY_RUN", True)
-            or not getattr(config, "ALLOW_REAL_WRITES", False)
-        )
+    real_writes_authorized = (
+        not getattr(config, "DRY_RUN", True)
+        and getattr(config, "ALLOW_REAL_WRITES", False)
+    )
+    # An explicit dry_run=True can only make execution safer; False never
+    # bypasses the two configuration switches.
+    dry_run = dry_run is True or not real_writes_authorized
 
     try:
         stocks = read_stocks(config.STOCKS_CSV)
