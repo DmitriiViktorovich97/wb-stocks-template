@@ -11,6 +11,24 @@
 5. Путь к CSV задаётся через STOCKS_CSV (в примере используется ./data/stocks_test.csv). Для реального файла обмена укажите нужный путь в .env.
 6. Запустить сервис: python main.py.
 
+### Windows PowerShell / PyCharm
+
+Если команда `python` не зарегистрирована в PATH, используйте интерпретатор виртуального окружения:
+
+```powershell
+py -3 -m venv .venv
+.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# Заполнить .env своими настройками и токеном
+.\\.venv\\Scripts\\python.exe main.py
+```
+
+После первоначальной установки и заполнения `.env` для обычного запуска достаточно одной команды:
+
+```powershell
+.\\.venv\\Scripts\\python.exe main.py
+```
+
 После запуска веб-страница доступна только на этом компьютере по адресу http://localhost:8080 (порт настраивается через STATUS_PORT; сервер привязан к 127.0.0.1 и не доступен из локальной сети). Сервис сразу выполняет первый проход, затем повторяет синхронизацию с интервалом INTERVAL_SECONDS.
 
 Команда python main.py --once выполняет один безопасный проход без PUT-запросов.
