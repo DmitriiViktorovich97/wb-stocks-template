@@ -87,7 +87,7 @@ def main():
     from app.status_page import StatusServer
 
     server = StatusServer(
-        host="0.0.0.0",
+        host="127.0.0.1",
         port=config.STATUS_PORT,
         state_file=config.STATE_FILE,
         start_callback=runner.start_background,
