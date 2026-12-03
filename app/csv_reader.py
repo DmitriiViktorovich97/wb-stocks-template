@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 class CsvValidationError(Exception):
-    """Файл отсутствует, пуст или содержит некорректные данные."""
+    """CSV содержит некорректные данные или имеет неверную структуру."""
 
     def __init__(self, errors):
         self.errors = errors
@@ -15,15 +15,14 @@ def read_stocks(path):
     """
     Вернуть dict {barcode: amount}.
 
-    Файл из нуля байт и отсутствующий файл считаются ошибкой.
-    Корректный CSV только с заголовком — явная пустая выгрузка:
-    вызывающий код может безопасно трактовать её как обнуление.
+    По требованиям задания отсутствующий или пустой файл означает пустую
+    выгрузку и приводит к обнулению остатков всех размеров продавца.
     """
     file_path = Path(path)
     if not file_path.is_file():
-        raise CsvValidationError([f"Файл не найден: {file_path}"])
+        return {}
     if file_path.stat().st_size == 0:
-        raise CsvValidationError(["CSV-файл пуст (0 байт); обнуление не запускалось"])
+        return {}
 
     stocks = {}
     errors = []
@@ -34,7 +33,7 @@ def read_stocks(path):
             try:
                 header = next(reader)
             except StopIteration:
-                raise CsvValidationError(["CSV-файл не содержит заголовка"])
+                return {}
 
             normalized = [value.strip().lower() for value in header]
             if normalized != ["баркод", "остаток"]:
