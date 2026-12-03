@@ -35,6 +35,7 @@ jobs:
           pages = 0
           card_count = 0
           barcode_to_chrt = {}
+          chrt_to_barcodes = {}
           conflicting_barcodes = set()
 
           while True:
@@ -107,10 +108,12 @@ jobs:
                           if not barcode:
                               continue
                           previous = barcode_to_chrt.get(barcode)
-                          if previous is not None and previous != int(chrt_id):
+                          numeric_chrt_id = int(chrt_id)
+                          if previous is not None and previous != numeric_chrt_id:
                               conflicting_barcodes.add(barcode)
                           else:
-                              barcode_to_chrt[barcode] = int(chrt_id)
+                              barcode_to_chrt[barcode] = numeric_chrt_id
+                          chrt_to_barcodes.setdefault(numeric_chrt_id, set()).add(barcode)
 
               total = int(page_meta.get("total", len(cards)))
               if total < 100:
@@ -139,9 +142,17 @@ jobs:
           print(f"Pages received: {pages}")
           print(f"Cards received: {card_count}")
           print(f"Unique barcodes mapped: {len(barcode_to_chrt)}")
+          duplicate_chrt_ids = {
+              chrt_id: sorted(barcodes)
+              for chrt_id, barcodes in chrt_to_barcodes.items()
+              if len(barcodes) > 1
+          }
           print(f"Barcodes mapped to conflicting chrtId values: {len(conflicting_barcodes)}")
+          print(f"chrtId values shared by multiple barcodes: {len(duplicate_chrt_ids)}")
+          for chrt_id, barcodes in list(duplicate_chrt_ids.items())[:20]:
+              print(f"  chrtId {chrt_id}: {', '.join(barcodes)}")
           print("No stock updates, card edits, warehouse edits, or order operations were performed.")
-          if conflicting_barcodes:
-              print("ERROR: Resolve barcode-to-chrtId conflicts before running synchronization.")
+          if conflicting_barcodes or duplicate_chrt_ids:
+              print("ERROR: Resolve barcode/chrtId mapping conflicts before running synchronization.")
               sys.exit(1)
           PY
