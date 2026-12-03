@@ -1,8 +1,87 @@
-"""Чтение stocks.csv: две колонки — баркод, остаток."""
-# TODO: определить разделитель/кодировку/заголовок по приложенной выгрузке,
-#       обработать битые строки, дубли баркодов, отрицательные остатки.
+"""Строгий разбор выгрузки с колонками «баркод;остаток»."""
+import csv
+from pathlib import Path
+
+
+class CsvValidationError(Exception):
+    """Файл отсутствует, пуст или содержит некорректные данные."""
+
+    def __init__(self, errors):
+        self.errors = errors
+        super().__init__("\n".join(errors))
 
 
 def read_stocks(path):
-    """Вернуть dict {barcode: amount} или None, если файла нет/пустой."""
-    raise NotImplementedError
+    """
+    Вернуть dict {barcode: amount}.
+
+    Файл из нуля байт и отсутствующий файл считаются ошибкой.
+    Корректный CSV только с заголовком — явная пустая выгрузка:
+    вызывающий код может безопасно трактовать её как обнуление.
+    """
+    file_path = Path(path)
+    if not file_path.is_file():
+        raise CsvValidationError([f"Файл не найден: {file_path}"])
+    if file_path.stat().st_size == 0:
+        raise CsvValidationError(["CSV-файл пуст (0 байт); обнуление не запускалось"])
+
+    stocks = {}
+    errors = []
+
+    try:
+        with file_path.open("r", encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, delimiter=";")
+            try:
+                header = next(reader)
+            except StopIteration:
+                raise CsvValidationError(["CSV-файл не содержит заголовка"])
+
+            normalized = [value.strip().lower() for value in header]
+            if normalized != ["баркод", "остаток"]:
+                raise CsvValidationError([
+                    "Некорректный заголовок. Ожидается: баркод;остаток"
+                ])
+
+            for row in reader:
+                line_number = reader.line_num
+                if not row or all(not value.strip() for value in row):
+                    continue
+                if len(row) != 2:
+                    errors.append(
+                        f"Строка {line_number}: ожидалось 2 колонки, получено {len(row)}"
+                    )
+                    continue
+
+                barcode, raw_amount = (value.strip() for value in row)
+                if not barcode or not barcode.isascii() or not barcode.isdigit():
+                    errors.append(
+                        f"Строка {line_number}: некорректный баркод '{barcode}'"
+                    )
+                    continue
+                if not raw_amount or not raw_amount.isascii() or not raw_amount.isdigit():
+                    errors.append(
+                        f"Строка {line_number}: остаток '{raw_amount}' для {barcode} "
+                        "должен быть целым неотрицательным числом"
+                    )
+                    continue
+
+                amount = int(raw_amount)
+                if barcode in stocks:
+                    if stocks[barcode] != amount:
+                        errors.append(
+                            f"Строка {line_number}: конфликтующий дубль {barcode}: "
+                            f"ранее {stocks[barcode]}, сейчас {amount}"
+                        )
+                    continue
+                stocks[barcode] = amount
+
+    except UnicodeDecodeError as error:
+        raise CsvValidationError([
+            f"Не удалось прочитать CSV: ожидается UTF-8 ({error})"
+        ])
+    except csv.Error as error:
+        raise CsvValidationError([f"Ошибка структуры CSV: {error}"])
+
+    if errors:
+        raise CsvValidationError(errors)
+    return stocks

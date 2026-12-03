@@ -1,27 +1,28 @@
+"""Настройки приложения из .env и переменных окружения."""
 import os
 from pathlib import Path
 
 
 def _load_dotenv(path=".env"):
-    p = Path(path)
-    if not p.exists():
+    env_path = Path(path)
+    if not env_path.is_file():
         return
-    for line in p.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
-
-
-_load_dotenv()
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 def env(name, default=None, required=False):
-    v = os.environ.get(name, default)
-    if required and not v:
+    value = os.environ.get(name, default)
+    if required and (value is None or value == ""):
         raise SystemExit(f"Не задана настройка {name} (см. .env.example)")
-    return v
+    return value
 
+
+_load_dotenv()
 
 TOKEN = env("WB_TOKEN", required=True)
 MARKETPLACE_URL = env("WB_MARKETPLACE_URL", required=True).rstrip("/")
@@ -31,3 +32,11 @@ WAREHOUSE_ID = env("WB_WAREHOUSE_ID", required=True)
 STOCKS_CSV = env("STOCKS_CSV", "./data/stocks.csv")
 INTERVAL = int(env("INTERVAL_SECONDS", "60"))
 STATUS_PORT = int(env("STATUS_PORT", "8080"))
+LOG_FILE = env("LOG_FILE", "./logs/sync.log")
+STATE_FILE = env("STATE_FILE", "./state.json")
+REQUEST_TIMEOUT = int(env("REQUEST_TIMEOUT", "30"))
+
+if INTERVAL < 1:
+    raise SystemExit("INTERVAL_SECONDS должен быть больше 0")
+if REQUEST_TIMEOUT < 1:
+    raise SystemExit("REQUEST_TIMEOUT должен быть больше 0")
