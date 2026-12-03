@@ -11,6 +11,72 @@ def utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _build_targets(stocks, barcode_map):
+    """Build one update per chrtId, rejecting ambiguous barcode aliases.
+
+    A chrtId is the stock identifier accepted by Marketplace API. Multiple
+    barcodes mapped to it are aliases, not independently writable stock rows.
+    We therefore never sum their quantities or choose one arbitrarily.
+    """
+    by_chrt_id = {}
+    for barcode, chrt_id in barcode_map.items():
+        by_chrt_id.setdefault(chrt_id, []).append(barcode)
+
+    if not stocks:
+        # An explicitly empty export means zero stock for every unique size.
+        return [
+            (", ".join(sorted(barcodes)), chrt_id, 0)
+            for chrt_id, barcodes in sorted(by_chrt_id.items())
+        ]
+
+    missing = sorted(set(stocks) - set(barcode_map))
+    if missing:
+        preview = ", ".join(missing[:20])
+        suffix = "..." if len(missing) > 20 else ""
+        raise RuntimeError(
+            f"Не найдены карточки WB для {len(missing)} баркодов: "
+            f"{preview}{suffix}. Обновления не отправлялись."
+        )
+
+    targets = []
+    ambiguous = []
+    for chrt_id, barcodes in sorted(by_chrt_id.items()):
+        present = sorted(barcode for barcode in barcodes if barcode in stocks)
+        if not present:
+            continue
+
+        if len(barcodes) > 1:
+            absent = sorted(set(barcodes) - set(present))
+            if absent:
+                ambiguous.append(
+                    f"chrtId {chrt_id}: в CSV есть {', '.join(present)}, "
+                    f"отсутствуют {', '.join(absent)}"
+                )
+                continue
+
+            amounts = {stocks[barcode] for barcode in present}
+            if len(amounts) > 1:
+                details = ", ".join(
+                    f"{barcode}={stocks[barcode]}" for barcode in present
+                )
+                ambiguous.append(f"chrtId {chrt_id}: разные остатки ({details})")
+                continue
+
+        # A single chrtId receives exactly one PUT request.
+        targets.append((", ".join(present), chrt_id, stocks[present[0]]))
+
+    if ambiguous:
+        preview = "; ".join(ambiguous[:10])
+        suffix = "..." if len(ambiguous) > 10 else ""
+        raise RuntimeError(
+            "Неоднозначное соответствие баркодов и chrtId. "
+            "Синхронизация остановлена до отправки изменений: "
+            f"{preview}{suffix}"
+        )
+
+    return targets
+
+
 def run_sync(config, logger=None):
     logger = logger or logging.getLogger("sync")
     started = time.monotonic()
@@ -40,23 +106,11 @@ def run_sync(config, logger=None):
 
         if is_empty_export:
             logger.warning(
-                "Получен корректный CSV только с заголовком. "
-                "Запускается обнуление остатков всех размеров в карточках продавца."
+                "Получен корректный пустой CSV. "
+                "Запускается обнуление остатков всех уникальных размеров карточек продавца."
             )
-            targets = [(barcode, chrt_id, 0) for barcode, chrt_id in barcode_map.items()]
-        else:
-            missing = sorted(set(stocks) - set(barcode_map))
-            if missing:
-                preview = ", ".join(missing[:20])
-                suffix = "..." if len(missing) > 20 else ""
-                raise RuntimeError(
-                    f"Не найдены карточки WB для {len(missing)} баркодов: "
-                    f"{preview}{suffix}. Обновления не отправлялись."
-                )
-            targets = [
-                (barcode, barcode_map[barcode], amount)
-                for barcode, amount in stocks.items()
-            ]
+
+        targets = _build_targets(stocks, barcode_map)
 
         result["total"] = len(targets)
         for index, (barcode, chrt_id, amount) in enumerate(targets, start=1):
@@ -66,13 +120,13 @@ def run_sync(config, logger=None):
                 )
                 result["updated"] += 1
                 logger.info(
-                    "STOCK UPDATED %s/%s barcode=%s chrtId=%s amount=%s http=%s",
+                    "STOCK UPDATED %s/%s barcodes=%s chrtId=%s amount=%s http=%s",
                     index, len(targets), barcode, chrt_id, amount,
                     response.status_code,
                 )
             except WBAPIError as error:
                 message = (
-                    f"Баркод {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
+                    f"Баркоды {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
                 )
                 result["errors"].append(message)
                 logger.error("%s", message)
@@ -83,7 +137,7 @@ def run_sync(config, logger=None):
                     ) from error
             except Exception as error:
                 message = (
-                    f"Баркод {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
+                    f"Баркоды {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
                 )
                 result["errors"].append(message)
                 logger.exception("Ошибка при обновлении остатка: %s", message)
