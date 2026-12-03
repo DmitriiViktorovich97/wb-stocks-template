@@ -26,6 +26,7 @@ class WBClient:
         self.marketplace_url = marketplace_url.rstrip("/")
         self.content_url = content_url.rstrip("/")
         self.timeout = timeout
+        self.token = token
         self.logger = logger or logging.getLogger("wb")
         self.session = requests.Session()
         self.session.headers.update({
@@ -49,6 +50,9 @@ class WBClient:
                 return max(1.0, (target - datetime.now(timezone.utc)).total_seconds())
             except (TypeError, ValueError, OverflowError):
                 return fallback
+
+    def _redact(self, value):
+        return str(value).replace(self.token, "***REDACTED***") if self.token else str(value)
 
     def request(self, method, url, *, json_body=None, retry_transient=True):
         attempt = 0
@@ -76,11 +80,12 @@ class WBClient:
                 time.sleep(delay)
                 continue
 
-            response_text = response.text
+            response_text = self._redact(response.text)
+            response_headers = {key: self._redact(value) for key, value in response.headers.items()}
             self.logger.info(
                 "HTTP RESPONSE attempt=%s method=%s url=%s status=%s headers=%s body=%s",
                 attempt, method, url, response.status_code,
-                dict(response.headers), response_text,
+                response_headers, response_text,
             )
 
             if response.ok:
