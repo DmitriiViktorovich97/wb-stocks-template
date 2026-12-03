@@ -13,16 +13,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CsvReaderTests(unittest.TestCase):
-    def test_missing_and_zero_byte_files_are_empty_exports(self):
+    def test_missing_and_zero_byte_files_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / "missing.csv"
             empty = Path(directory) / "empty.csv"
             empty.write_bytes(b"")
 
-            self.assertEqual(read_stocks(missing), {})
-            self.assertEqual(read_stocks(empty), {})
+            with self.assertRaisesRegex(CsvValidationError, "не найден"):
+                read_stocks(missing)
+            with self.assertRaisesRegex(CsvValidationError, "0 байт"):
+                read_stocks(empty)
 
-    def test_header_only_file_is_empty_export(self):
+    def test_directory_is_rejected_as_invalid_csv_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(CsvValidationError, "не найден"):
+                read_stocks(directory)
+
+    def test_header_only_file_is_explicit_empty_export(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "empty.csv"
             path.write_text("баркод;остаток\n", encoding="utf-8")
@@ -40,7 +47,6 @@ class CsvReaderTests(unittest.TestCase):
     def test_sanitized_copy_of_real_sample_is_valid(self):
         source = ROOT / "data" / "stocks.csv"
         source_lines = source.read_text(encoding="utf-8-sig").splitlines()
-        # Exclude five malformed rows and both entries of the conflicting SKU.
         excluded_lines = {271, 732, 746, 924, 2813, 2156, 2623}
         with tempfile.TemporaryDirectory() as directory:
             sanitized = Path(directory) / "stocks.valid.csv"
