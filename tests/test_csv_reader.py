@@ -35,6 +35,14 @@ class CsvReaderTests(unittest.TestCase):
             path.write_text("баркод;остаток\n", encoding="utf-8")
             self.assertEqual(read_stocks(path), {})
 
+    def test_safe_smoke_fixture_is_valid(self):
+        stocks = read_stocks(ROOT / "data" / "stocks_smoke.csv")
+        self.assertEqual(stocks, {
+            "2096468273856": 1,
+            "2084961955010": 2,
+            "2072872571511": 3,
+        })
+
     def test_identical_duplicates_are_merged(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "stocks.csv"
