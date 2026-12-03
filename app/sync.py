@@ -113,41 +113,54 @@ def run_sync(config, logger=None):
         targets = _build_targets(stocks, barcode_map)
 
         result["total"] = len(targets)
-        for index, (barcode, chrt_id, amount) in enumerate(targets, start=1):
-            try:
-                response = client.update_stock(
-                    config.WAREHOUSE_ID, chrt_id, amount
-                )
-                result["updated"] += 1
-                logger.info(
-                    "STOCK UPDATED %s/%s barcodes=%s chrtId=%s amount=%s http=%s",
-                    index, len(targets), barcode, chrt_id, amount,
-                    response.status_code,
-                )
-            except WBAPIError as error:
-                message = (
-                    f"Баркоды {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
-                )
-                result["errors"].append(message)
-                logger.error("%s", message)
-                if error.status_code in (401, 403):
-                    raise RuntimeError(
-                        f"Остановка прохода: API отклонил авторизацию (HTTP "
-                        f"{error.status_code}). Проверьте токен и его категории."
-                    ) from error
-            except Exception as error:
-                message = (
-                    f"Баркоды {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
-                )
-                result["errors"].append(message)
-                logger.exception("Ошибка при обновлении остатка: %s", message)
 
-        result["status"] = "completed" if not result["errors"] else "completed_with_errors"
-        result["message"] = (
-            "Синхронизация завершена"
-            if not result["errors"]
-            else f"Синхронизация завершена с ошибками: {len(result['errors'])}"
-        )
+        if config.DRY_RUN:
+            for index, (barcode, chrt_id, amount) in enumerate(targets, start=1):
+                logger.info(
+                    "DRY RUN %s/%s barcodes=%s chrtId=%s amount=%s; PUT пропущен",
+                    index, len(targets), barcode, chrt_id, amount,
+                )
+            result["status"] = "completed"
+            result["message"] = (
+                f"Проверка завершена в DRY_RUN. Подготовлено обновлений: "
+                f"{len(targets)}. Запросы изменения остатков не отправлялись."
+            )
+        else:
+            for index, (barcode, chrt_id, amount) in enumerate(targets, start=1):
+                try:
+                    response = client.update_stock(
+                        config.WAREHOUSE_ID, chrt_id, amount
+                    )
+                    result["updated"] += 1
+                    logger.info(
+                        "STOCK UPDATED %s/%s barcodes=%s chrtId=%s amount=%s http=%s",
+                        index, len(targets), barcode, chrt_id, amount,
+                        response.status_code,
+                    )
+                except WBAPIError as error:
+                    message = (
+                        f"Баркоды {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
+                    )
+                    result["errors"].append(message)
+                    logger.error("%s", message)
+                    if error.status_code in (401, 403):
+                        raise RuntimeError(
+                            f"Остановка прохода: API отклонил авторизацию (HTTP "
+                            f"{error.status_code}). Проверьте токен и его категории."
+                        ) from error
+                except Exception as error:
+                    message = (
+                        f"Баркоды {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
+                    )
+                    result["errors"].append(message)
+                    logger.exception("Ошибка при обновлении остатка: %s", message)
+
+            result["status"] = "completed" if not result["errors"] else "completed_with_errors"
+            result["message"] = (
+                "Синхронизация завершена"
+                if not result["errors"]
+                else f"Синхронизация завершена с ошибками: {len(result['errors'])}"
+            )
     except CsvValidationError as error:
         result["status"] = "failed"
         result["errors"].extend(error.errors)
