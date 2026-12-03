@@ -15,14 +15,27 @@ def read_stocks(path):
     """
     Вернуть dict {barcode: amount}.
 
-    По требованиям задания отсутствующий или пустой файл означает пустую
-    выгрузку и приводит к обнулению остатков всех размеров продавца.
+    Отсутствующий путь и файл размером 0 байт — ошибки конфигурации.
+    Корректный CSV только с заголовком — явная пустая выгрузка,
+    которая по требованиям задания означает обнуление остатков.
     """
     file_path = Path(path)
     if not file_path.is_file():
-        return {}
-    if file_path.stat().st_size == 0:
-        return {}
+        raise CsvValidationError([
+            f"CSV-файл не найден или путь указывает не на файл: {file_path}"
+        ])
+
+    try:
+        if file_path.stat().st_size == 0:
+            raise CsvValidationError([
+                f"CSV-файл пуст (0 байт): {file_path}. "
+                "Для намеренного обнуления используйте CSV с заголовком "
+                "«баркод;остаток» без строк товаров."
+            ])
+    except OSError as error:
+        raise CsvValidationError([
+            f"Не удалось проверить CSV-файл {file_path}: {error}"
+        ])
 
     stocks = {}
     errors = []
@@ -33,7 +46,9 @@ def read_stocks(path):
             try:
                 header = next(reader)
             except StopIteration:
-                return {}
+                raise CsvValidationError([
+                    f"В CSV отсутствует заголовок: {file_path}"
+                ])
 
             normalized = [value.strip().lower() for value in header]
             if normalized != ["баркод", "остаток"]:
@@ -74,6 +89,12 @@ def read_stocks(path):
                     continue
                 stocks[barcode] = amount
 
+    except CsvValidationError:
+        raise
+    except OSError as error:
+        raise CsvValidationError([
+            f"Не удалось открыть CSV-файл {file_path}: {error}"
+        ])
     except UnicodeDecodeError as error:
         raise CsvValidationError([
             f"Не удалось прочитать CSV: ожидается UTF-8 ({error})"
