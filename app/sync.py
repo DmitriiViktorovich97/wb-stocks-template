@@ -12,18 +12,12 @@ def utc_now():
 
 
 def _build_targets(stocks, barcode_map):
-    """Build one update per chrtId, rejecting ambiguous barcode aliases.
-
-    A chrtId is the stock identifier accepted by Marketplace API. Multiple
-    barcodes mapped to it are aliases, not independently writable stock rows.
-    We therefore never sum their quantities or choose one arbitrarily.
-    """
+    """Build one update per chrtId, rejecting ambiguous barcode aliases."""
     by_chrt_id = {}
     for barcode, chrt_id in barcode_map.items():
         by_chrt_id.setdefault(chrt_id, []).append(barcode)
 
     if not stocks:
-        # An explicitly empty export means zero stock for every unique size.
         return [
             (", ".join(sorted(barcodes)), chrt_id, 0)
             for chrt_id, barcodes in sorted(by_chrt_id.items())
@@ -62,7 +56,6 @@ def _build_targets(stocks, barcode_map):
                 ambiguous.append(f"chrtId {chrt_id}: разные остатки ({details})")
                 continue
 
-        # A single chrtId receives exactly one PUT request.
         targets.append((", ".join(present), chrt_id, stocks[present[0]]))
 
     if ambiguous:
@@ -77,7 +70,7 @@ def _build_targets(stocks, barcode_map):
     return targets
 
 
-def run_sync(config, logger=None):
+def run_sync(config, logger=None, dry_run=None):
     logger = logger or logging.getLogger("sync")
     started = time.monotonic()
     result = {
@@ -90,6 +83,14 @@ def run_sync(config, logger=None):
         "errors": [],
         "message": "",
     }
+
+    # Manual checks and --once can force dry_run=True. Scheduled writes require
+    # BOTH DRY_RUN=false and ALLOW_REAL_WRITES=true (two explicit opt-ins).
+    if dry_run is None:
+        dry_run = (
+            getattr(config, "DRY_RUN", True)
+            or not getattr(config, "ALLOW_REAL_WRITES", False)
+        )
 
     try:
         stocks = read_stocks(config.STOCKS_CSV)
@@ -106,15 +107,14 @@ def run_sync(config, logger=None):
 
         if is_empty_export:
             logger.warning(
-                "Получен корректный пустой CSV. "
-                "Запускается обнуление остатков всех уникальных размеров карточек продавца."
+                "Получен корректный пустой CSV с заголовком. "
+                "Подготовлено обнуление остатков всех уникальных размеров карточек продавца."
             )
 
         targets = _build_targets(stocks, barcode_map)
-
         result["total"] = len(targets)
 
-        if config.DRY_RUN:
+        if dry_run:
             for index, (barcode, chrt_id, amount) in enumerate(targets, start=1):
                 logger.info(
                     "DRY RUN %s/%s barcodes=%s chrtId=%s amount=%s; PUT пропущен",
@@ -126,6 +126,9 @@ def run_sync(config, logger=None):
                 f"{len(targets)}. Запросы изменения остатков не отправлялись."
             )
         else:
+            logger.warning(
+                "DRY_RUN отключён и ALLOW_REAL_WRITES=true: разрешены реальные PUT-запросы."
+            )
             for index, (barcode, chrt_id, amount) in enumerate(targets, start=1):
                 try:
                     response = client.update_stock(
