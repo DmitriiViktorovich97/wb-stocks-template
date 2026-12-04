@@ -5,4 +5,4 @@ __pycache__/
 .venv/
 state.json
 *.tmp
-marking_state.json\n
+marking_state.json
