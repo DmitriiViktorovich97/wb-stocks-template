@@ -46,13 +46,13 @@ class SyncRunnerTests(unittest.TestCase):
             self.assertEqual(saved, expected)
             self.assertFalse(state_file.with_suffix(".json.tmp").exists())
 
-    def test_manual_background_run_is_forced_to_dry_run(self):
+    def test_manual_background_run_uses_environment_authorization(self):
         with patch.object(main_module.threading, "Thread") as thread_class:
             runner = main_module.SyncRunner()
             self.assertTrue(runner.start_background())
 
         kwargs = thread_class.call_args.kwargs
-        self.assertEqual(kwargs["kwargs"], {"dry_run": True})
+        self.assertNotIn("kwargs", kwargs)
         thread_class.return_value.start.assert_called_once()
 
     def test_runner_rejects_overlapping_pass(self):
