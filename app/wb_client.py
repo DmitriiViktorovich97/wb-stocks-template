@@ -21,6 +21,10 @@ class WBAPIError(Exception):
 
 class WBClient:
     RETRYABLE_STATUS_CODES = {408, 425, 429}
+    # Общий лимитер для всех экземпляров клиента в одном процессе.
+    # После 429 сохраняем интервал, объявленный самим API, и не шлём
+    # следующий запрос к остаткам раньше восстановления лимита.
+    _stock_rate_state = {}
 
     def __init__(self, token, marketplace_url, content_url, timeout=30, logger=None):
         self.marketplace_url = marketplace_url.rstrip("/")
@@ -52,6 +56,28 @@ class WBClient:
             except (TypeError, ValueError, OverflowError):
                 return fallback
 
+    @classmethod
+    def _stock_rate_key(cls, url):
+        marker = "/api/v3/stocks/"
+        if marker not in url:
+            return None
+        return url.split(marker, 1)[0] + marker
+
+    def _wait_stock_rate_limit(self, url):
+        key = self._stock_rate_key(url)
+        if key is None:
+            return
+        state = self._stock_rate_state.get(key)
+        if not state:
+            return
+        wait = state["last"] + state["interval"] - time.monotonic()
+        if wait > 0:
+            self.logger.warning(
+                "Пауза по лимиту API остатков: %.1f сек. (интервал из заголовков WB)",
+                wait,
+            )
+            time.sleep(wait)
+
     def _redact(self, value):
         return str(value).replace(self.token, "***REDACTED***") if self.token else str(value)
 
@@ -59,6 +85,7 @@ class WBClient:
         attempt = 0
         while True:
             attempt += 1
+            self._wait_stock_rate_limit(url)
             safe_headers = dict(self.session.headers)
             safe_headers["Authorization"] = "***REDACTED***"
             logged_body = {"sgtins": ["***REDACTED***"]} if sensitive_body else json_body
@@ -81,6 +108,21 @@ class WBClient:
                 self.logger.warning("Повтор запроса через %.1f сек.", delay)
                 time.sleep(delay)
                 continue
+
+            stock_rate_key = self._stock_rate_key(url)
+            if stock_rate_key is not None:
+                state = self._stock_rate_state.setdefault(
+                    stock_rate_key, {"interval": 0.0, "last": 0.0}
+                )
+                state["last"] = time.monotonic()
+                if response.status_code == 429:
+                    try:
+                        reset = float(response.headers.get("X-Ratelimit-Reset", "0"))
+                        burst = max(1.0, float(response.headers.get("X-Ratelimit-Limit", "1")))
+                        if reset > 0:
+                            state["interval"] = max(state["interval"], reset / burst + 1.0)
+                    except (TypeError, ValueError):
+                        pass
 
             response_text = self._redact(response.text)
             if sensitive_body and isinstance(json_body, dict):
