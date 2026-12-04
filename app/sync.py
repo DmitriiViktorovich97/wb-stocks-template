@@ -1,4 +1,5 @@
 """Синхронизация остатков FBS по складам, заказов и маркировки."""
+import hashlib
 import json
 import logging
 import re
@@ -17,13 +18,13 @@ def utc_now():
 def _load_marking_state(path):
     file_path = Path(path)
     if not file_path.is_file():
-        return {"eligible_orders": {}, "used_barcodes": []}
+        return {"eligible_orders": {}, "used_codes": []}
     try:
         data = json.loads(file_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("state must be object")
         data.setdefault("eligible_orders", {})
-        data.setdefault("used_barcodes", [])
+        data.setdefault("used_codes", [])
         return data
     except (OSError, ValueError) as error:
         raise RuntimeError(f"Не удалось прочитать состояние маркировки {file_path}: {error}")
@@ -50,9 +51,9 @@ def _load_marking_codes(path):
         if not match:
             raise RuntimeError(f"Файл маркировки: строка {line_number} не содержит AI (01) с GTIN-14")
         barcode = match.group(1)[1:]
-        if barcode in codes and codes[barcode] != code:
-            raise RuntimeError(f"В файле маркировки несколько кодов для баркода {barcode}")
-        codes[barcode] = code
+        codes.setdefault(barcode, [])
+        if code not in codes[barcode]:
+            codes[barcode].append(code)
     return codes
 
 
@@ -66,14 +67,19 @@ def _order_skus(order):
     return [str(value).strip() for value in (order.get("skus") or product.get("skus") or [])]
 
 
-def _meta_has_sgtin(meta_details):
+def _meta_sgtin_values(meta_details):
+    values = set()
     for item in meta_details or []:
         if not isinstance(item, dict):
             continue
         key = str(item.get("key") or item.get("type") or "").lower()
         if key == "sgtin" and item.get("value"):
-            return True
-    return False
+            values.add(str(item["value"]))
+    return values
+
+
+def _code_fingerprint(code):
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
 def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger):
@@ -180,27 +186,29 @@ def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=
     assigned = 0
     if confirmed:
         meta_by_id = client.get_order_meta([int(order["id"]) for order, _ in confirmed])
-        used_barcodes = set(state.get("used_barcodes", []))
+        used_codes = set(state.get("used_codes", []))
         for order, candidate in confirmed:
             order_id = int(order["id"])
             details = meta_by_id.get(order_id, [])
-            if _meta_has_sgtin(details):
-                used_barcodes.add(candidate["barcode"])
+            existing_codes = _meta_sgtin_values(details)
+            if existing_codes:
+                used_codes.update(_code_fingerprint(value) for value in existing_codes)
                 eligible.pop(str(order_id), None)
                 continue
             barcode = candidate["barcode"]
-            if barcode in used_barcodes:
-                errors.append(f"Заказ {order_id}: код для баркода {barcode} уже использован или закреплён за другим заказом")
-                continue
-            code = codes.get(barcode)
+            available_codes = codes.get(barcode, [])
+            code = next(
+                (value for value in available_codes if _code_fingerprint(value) not in used_codes),
+                None,
+            )
             if not code:
-                errors.append(f"Заказ {order_id}: отсутствует SGTIN для баркода {barcode}")
+                errors.append(f"Заказ {order_id}: закончились свободные SGTIN для баркода {barcode}")
                 continue
             if real_writes:
                 try:
                     client.add_sgtin(order_id, code)
                     assigned += 1
-                    used_barcodes.add(barcode)
+                    used_codes.add(_code_fingerprint(code))
                     eligible.pop(str(order_id), None)
                     logger.info("SGTIN закреплён: orderId=%s article=%s barcode=%s", order_id,
                                 candidate.get("article"), barcode)
@@ -210,7 +218,7 @@ def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=
                 logger.info("DRY RUN: SGTIN будет закреплён за orderId=%s barcode=%s",
                             order_id, barcode)
     state["eligible_orders"] = eligible
-    state["used_barcodes"] = sorted(used_barcodes if confirmed else set(state.get("used_barcodes", [])))
+    state["used_codes"] = sorted(used_codes if confirmed else set(state.get("used_codes", [])))
     _save_marking_state(state_path, state)
     return {"eligible": len(eligible), "assigned": assigned, "errors": errors}
 
