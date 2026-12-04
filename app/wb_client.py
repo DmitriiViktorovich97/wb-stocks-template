@@ -82,6 +82,9 @@ class WBClient:
                 continue
 
             response_text = self._redact(response.text)
+            if sensitive_body and isinstance(json_body, dict):
+                for secret_value in json_body.get("sgtins", []):
+                    response_text = response_text.replace(str(secret_value), "***REDACTED***")
             response_headers = {key: self._redact(value) for key, value in response.headers.items()}
             self.logger.info(
                 "HTTP RESPONSE attempt=%s method=%s url=%s status=%s headers=%s body=%s",
