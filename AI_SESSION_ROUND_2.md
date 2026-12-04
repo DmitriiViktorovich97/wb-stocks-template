@@ -12,7 +12,7 @@ The second round introduced a second seller warehouse, a warehouse column in the
 
 ## Input-file review
 
-The updated `data/stocks (2).csv` was read from the repository without modifying it. It contains 3,639 data rows:
+The updated `data/stocks(2).csv` was read from the repository without modifying it. It contains 3,639 data rows:
 - `Основной`: 3,037 rows;
 - `Подольск`: 602 rows.
 

@@ -7,7 +7,7 @@ from app.csv_reader import CsvValidationError, read_stocks
 
 class CsvReaderTests(unittest.TestCase):
     def test_second_round_source_file_is_parsed_without_editing_it(self):
-        source = Path(__file__).resolve().parents[1] / "data" / "stocks (2).csv"
+        source = Path(__file__).resolve().parents[1] / "data" / "stocks(2).csv"
         stocks = read_stocks(source)
         self.assertEqual(len(stocks), 3636)
         self.assertEqual(stocks.warehouse_names, {"Основной", "Подольск"})

@@ -57,7 +57,7 @@ COMMON_URL = env("WB_COMMON_URL", required=True).rstrip("/")
 WAREHOUSE_MAP = parse_warehouse_map(
     env("WB_WAREHOUSE_MAP", "Основной:200272,Подольск:806813")
 )
-STOCKS_CSV = env("STOCKS_CSV", "./data/stocks (2).csv")
+STOCKS_CSV = env("STOCKS_CSV", "./data/stocks(2).csv")
 MARKING_CODES_FILE = env("MARKING_CODES_FILE", "./data/коды_маркировки.txt")
 MARKED_ARTICLES = {
     value.strip() for value in env("MARKED_ARTICLES", "TS-0163,TS-0482").split(",")

@@ -12,7 +12,6 @@ os.environ.setdefault("WB_TOKEN", "test-token")
 os.environ.setdefault("WB_MARKETPLACE_URL", "https://marketplace.example")
 os.environ.setdefault("WB_CONTENT_URL", "https://content.example")
 os.environ.setdefault("WB_COMMON_URL", "https://common.example")
-os.environ.setdefault("WB_WAREHOUSE_ID", "1")
 
 main_module = importlib.import_module("main")
 
