@@ -276,6 +276,13 @@ def run_sync(config, logger=None, dry_run=None):
 
         targets = _build_targets(stocks, barcode_map, config.WAREHOUSE_MAP, order_counts, logger)
         result["total"] = len(targets)
+
+        # Сначала проверяем маркировку, чтобы ошибка файла/метаданных не возникла
+        # уже после того, как часть остатков была записана.
+        marking = _prepare_marking(client, config, real_writes, logger, orders, statuses)
+        result["marking_assigned"] = marking["assigned"]
+        result["errors"].extend(marking["errors"])
+
         for target in targets:
             warehouse = target["warehouse"]
             result["warehouses"].setdefault(warehouse, {"total": 0, "updated": 0})
@@ -306,9 +313,6 @@ def run_sync(config, logger=None, dry_run=None):
                         f"Остановка прохода: API отклонил авторизацию (HTTP {error.status_code})"
                     ) from error
 
-        marking = _prepare_marking(client, config, real_writes, logger, orders, statuses)
-        result["marking_assigned"] = marking["assigned"]
-        result["errors"].extend(marking["errors"])
         result["status"] = "completed" if not result["errors"] else "completed_with_errors"
         result["message"] = (
             f"Синхронизация завершена. Обновлено {result['updated']} из {result['total']} позиций; "
