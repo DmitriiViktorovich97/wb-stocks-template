@@ -86,6 +86,16 @@ def _code_fingerprint(code):
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
+def _meta_has_sgtin_slot(meta_details):
+    return any(
+        isinstance(item, dict)
+        and str(item.get("key") or item.get("type") or "").lower() == "sgtin"
+        for item in (meta_details or [])
+    )
+
+
+
+
 def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger):
     unknown = sorted(stocks.warehouse_names - set(warehouse_map))
     if unknown:
@@ -182,11 +192,15 @@ def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=
         if order_id in eligible:
             confirmed.append((order, eligible[order_id]))
         else:
-            errors.append(
-                f"Заказ {order_id} ({_order_article(order)}) уже в статусе confirm, "
-                "но сервис не видел его в new и не может подтвердить доступность SGTIN. "
-                "Код не отправлялся."
-            )
+            matching = sorted(set(_order_skus(order)) & set(codes))
+            if matching:
+                # Для уже подтверждённых до запуска сервиса заказов доступность
+                # SGTIN дополнительно проверяется через POST /orders/meta.
+                confirmed.append((order, {"barcode": matching[0], "article": _order_article(order)}))
+            else:
+                errors.append(
+                    f"Заказ {order_id} ({_order_article(order)}): нет SGTIN для баркодов заказа"
+                )
 
     assigned = 0
     if confirmed:
@@ -199,6 +213,11 @@ def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=
             if existing_codes:
                 used_codes.update(_code_fingerprint(value) for value in existing_codes)
                 eligible.pop(str(order_id), None)
+                continue
+            if not _meta_has_sgtin_slot(details):
+                errors.append(
+                    f"Заказ {order_id}: WB не вернул поле sgtin в метаданных; код не отправлялся"
+                )
                 continue
             barcode = candidate["barcode"]
             available_codes = codes.get(barcode, [])
