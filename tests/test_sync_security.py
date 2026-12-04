@@ -15,33 +15,30 @@ class WriteAuthorizationTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         csv_path = Path(temp.name) / "stocks.csv"
-        csv_path.write_text("баркод;остаток\n123456;5\n", encoding="utf-8")
+        csv_path.write_text("баркод;склад;остаток\n123456;Основной;5\n", encoding="utf-8")
+        codes_path = Path(temp.name) / "codes.txt"
+        codes_path.write_text("", encoding="utf-8")
         config = SimpleNamespace(
-            STOCKS_CSV=str(csv_path),
-            TOKEN="test-token",
+            STOCKS_CSV=str(csv_path), TOKEN="test-token",
             MARKETPLACE_URL="https://marketplace.example",
-            CONTENT_URL="https://content.example",
-            REQUEST_TIMEOUT=1,
-            WAREHOUSE_ID="1",
-            DRY_RUN=dry_run_flag,
-            ALLOW_REAL_WRITES=allow_real_writes,
+            CONTENT_URL="https://content.example", REQUEST_TIMEOUT=1,
+            WAREHOUSE_MAP={"Основной": "1"}, MARKING_CODES_FILE=str(codes_path),
+            MARKING_STATE_FILE=str(Path(temp.name) / "marking.json"),
+            MARKED_ARTICLES={"TS-0163", "TS-0482"},
+            DRY_RUN=dry_run_flag, ALLOW_REAL_WRITES=allow_real_writes,
         )
         with patch("app.sync.WBClient") as client_class:
             client = client_class.return_value
             client.get_barcode_map.return_value = {"123456": 1001}
-            result = run_sync(
-                config, logging.getLogger("test-security"),
-                dry_run=explicit_dry_run,
-            )
+            client.get_fbs_orders.return_value = []
+            client.get_order_statuses.return_value = {}
+            client.get_new_orders.return_value = []
+            result = run_sync(config, logging.getLogger("test-security"), dry_run=explicit_dry_run)
         return result, client
 
     def test_real_put_requires_both_configuration_flags(self):
-        for dry_run_flag, allow_real_writes in (
-            (True, True), (True, False), (False, False),
-        ):
-            with self.subTest(
-                DRY_RUN=dry_run_flag, ALLOW_REAL_WRITES=allow_real_writes
-            ):
+        for dry_run_flag, allow_real_writes in ((True, True), (True, False), (False, False)):
+            with self.subTest(DRY_RUN=dry_run_flag, ALLOW_REAL_WRITES=allow_real_writes):
                 result, client = self.run_case(dry_run_flag, allow_real_writes)
                 self.assertEqual(result["status"], "completed")
                 client.update_stock.assert_not_called()
@@ -71,14 +68,11 @@ class TokenLoggingTests(unittest.TestCase):
                 logger=logger,
             )
             response = SimpleNamespace(
-                status_code=200,
-                ok=True,
-                text='{"echo":"super-secret-token"}',
+                status_code=200, ok=True, text='{"echo":"super-secret-token"}',
                 headers={"Content-Type": "application/json"},
             )
             with patch.object(client.session, "request", return_value=response):
                 client.request("GET", "https://marketplace.example/test")
-
         output = "\n".join(captured.output)
         self.assertNotIn("super-secret-token", output)
         self.assertIn("***REDACTED***", output)
