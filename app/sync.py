@@ -160,6 +160,12 @@ def _prepare_marking(client, config, real_writes, logger):
             continue
         if order_id in eligible:
             confirmed.append((order, eligible[order_id]))
+        else:
+            errors.append(
+                f"Заказ {order_id} ({_order_article(order)}) уже в статусе confirm, "
+                "но сервис не видел его в new и не может подтвердить доступность SGTIN. "
+                "Код не отправлялся."
+            )
 
     assigned = 0
     if confirmed:
