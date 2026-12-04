@@ -22,7 +22,8 @@ def _load_marking_state(path):
         data = json.loads(file_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("state must be object")
-        data.setdefault("eligible_orders", {})\n        data.setdefault("used_barcodes", [])
+        data.setdefault("eligible_orders", {})
+        data.setdefault("used_barcodes", [])
         return data
     except (OSError, ValueError) as error:
         raise RuntimeError(f"Не удалось прочитать состояние маркировки {file_path}: {error}")
