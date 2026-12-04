@@ -268,6 +268,8 @@ def run_sync(config, logger=None, dry_run=None):
             if not warehouse_id or chrt_id is None:
                 logger.warning("Заказ %s без warehouseId/chrtId; не вычитаю из остатков", order_id)
                 continue
+            if warehouse_id not in {str(value) for value in config.WAREHOUSE_MAP.values()}:
+                continue
             key = (warehouse_id, int(chrt_id))
             order_counts[key] = order_counts.get(key, 0) + 1
         result["orders_count"] = sum(order_counts.values())
