@@ -99,7 +99,7 @@ def _meta_has_sgtin_slot(meta_details):
 
 
 
-def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger):
+def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger, missing_report=None):
     unknown = sorted(stocks.warehouse_names - set(warehouse_map))
     if unknown:
         raise RuntimeError(
@@ -116,11 +116,15 @@ def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger):
             continue
         by_warehouse_chrt.setdefault((warehouse_name, chrt_id), []).append((barcode, amount))
     if missing_barcodes:
-        preview = ", ".join(sorted(missing_barcodes)[:20])
+        missing_barcodes = sorted(missing_barcodes)
+        if missing_report is not None:
+            missing_report.extend(missing_barcodes)
+        preview = ", ".join(missing_barcodes[:20])
         suffix = "..." if len(missing_barcodes) > 20 else ""
-        raise RuntimeError(
-            f"Не найдены карточки WB для {len(missing_barcodes)} записей: {preview}{suffix}. "
-            "Обновления остатков не отправлялись."
+        logger.warning(
+            "Пропущено %s записей CSV без карточек WB: %s%s. "
+            "Они исключены из расчёта; сопоставленные товары продолжают обрабатываться.",
+            len(missing_barcodes), preview, suffix,
         )
 
     targets = []
@@ -304,7 +308,16 @@ def run_sync(config, logger=None, dry_run=None):
             order_counts[key] = order_counts.get(key, 0) + 1
         result["orders_count"] = sum(order_counts.values())
 
-        targets = _build_targets(stocks, barcode_map, config.WAREHOUSE_MAP, order_counts, logger)
+        missing_barcodes = []
+        targets = _build_targets(
+            stocks, barcode_map, config.WAREHOUSE_MAP, order_counts, logger, missing_barcodes
+        )
+        if missing_barcodes:
+            preview = ", ".join(missing_barcodes[:20])
+            suffix = "..." if len(missing_barcodes) > 20 else ""
+            result["errors"].append(
+                f"Пропущено {len(missing_barcodes)} записей без карточек WB: {preview}{suffix}"
+            )
         result["total"] = len(targets)
 
         # Сначала проверяем маркировку, чтобы ошибка файла/метаданных не возникла
