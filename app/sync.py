@@ -244,6 +244,8 @@ def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=
                     logger.info("SGTIN закреплён: orderId=%s article=%s barcode=%s", order_id,
                                 candidate.get("article"), barcode)
                 except WBAPIError as error:
+                    if error.status_code == 429:
+                        raise
                     errors.append(f"Не удалось закрепить SGTIN за заказом {order_id}: {error}")
             else:
                 logger.info("DRY RUN: SGTIN будет закреплён за orderId=%s barcode=%s",
@@ -326,35 +328,69 @@ def run_sync(config, logger=None, dry_run=None):
         result["marking_assigned"] = marking["assigned"]
         result["errors"].extend(marking["errors"])
 
+        # Группируем по складу и отправляем до 1000 размеров одним PUT.
+        # После каждого PUT читаем эти же chrtId обратно и считаем обновлёнными
+        # только те позиции, для которых WB подтвердил ожидаемый amount.
+        by_warehouse = {}
         for target in targets:
             warehouse = target["warehouse"]
             result["warehouses"].setdefault(warehouse, {"total": 0, "updated": 0})
             result["warehouses"][warehouse]["total"] += 1
+            by_warehouse.setdefault((warehouse, target["warehouse_id"]), []).append(target)
+
+        for (warehouse, warehouse_id), warehouse_targets in by_warehouse.items():
             if not real_writes:
-                logger.info(
-                    "DRY RUN warehouse=%s(%s) barcodes=%s chrtId=%s source=%s orders=%s final=%s",
-                    warehouse, target["warehouse_id"], ",".join(target["barcodes"]),
-                    target["chrt_id"], target["source_amount"], target["orders"], target["amount"],
-                )
+                for target in warehouse_targets:
+                    logger.info(
+                        "DRY RUN warehouse=%s(%s) barcodes=%s chrtId=%s source=%s orders=%s final=%s",
+                        warehouse, warehouse_id, ",".join(target["barcodes"]),
+                        target["chrt_id"], target["source_amount"], target["orders"], target["amount"],
+                    )
                 continue
-            try:
-                response = client.update_stock(target["warehouse_id"], target["chrt_id"], target["amount"])
-                result["updated"] += 1
-                result["warehouses"][warehouse]["updated"] += 1
-                logger.info(
-                    "STOCK UPDATED warehouse=%s(%s) barcodes=%s chrtId=%s source=%s orders=%s final=%s http=%s",
-                    warehouse, target["warehouse_id"], ",".join(target["barcodes"]),
-                    target["chrt_id"], target["source_amount"], target["orders"],
-                    target["amount"], response.status_code,
-                )
-            except WBAPIError as error:
-                message = f"Склад {warehouse}, chrtId {target['chrt_id']}: {error}"
-                result["errors"].append(message)
-                logger.error("%s", message)
-                if error.status_code in (401, 403):
-                    raise RuntimeError(
-                        f"Остановка прохода: API отклонил авторизацию (HTTP {error.status_code})"
-                    ) from error
+
+            for offset in range(0, len(warehouse_targets), 1000):
+                batch = warehouse_targets[offset:offset + 1000]
+                try:
+                    client.update_stocks(
+                        warehouse_id,
+                        [{"chrtId": item["chrt_id"], "amount": item["amount"]} for item in batch],
+                    )
+                    stored = client.get_stocks(
+                        warehouse_id, [item["chrt_id"] for item in batch]
+                    )
+                    actual_by_id = {
+                        int(item["chrtId"]): int(item["amount"])
+                        for item in stored
+                        if isinstance(item, dict) and item.get("chrtId") is not None
+                        and item.get("amount") is not None
+                    }
+                    mismatches = []
+                    for target in batch:
+                        actual = actual_by_id.get(target["chrt_id"])
+                        if actual != target["amount"]:
+                            mismatches.append(
+                                f"chrtId={target['chrt_id']}: ожидали {target['amount']}, WB вернул {actual}"
+                            )
+                            continue
+                        result["updated"] += 1
+                        result["warehouses"][warehouse]["updated"] += 1
+                        logger.info(
+                            "STOCK VERIFIED warehouse=%s(%s) chrtId=%s amount=%s",
+                            warehouse, warehouse_id, target["chrt_id"], actual,
+                        )
+                    if mismatches:
+                        message = f"Склад {warehouse}: WB не подтвердил {len(mismatches)} остатков: " + "; ".join(mismatches[:20])
+                        result["errors"].append(message)
+                        logger.error("%s", message)
+                except WBAPIError as error:
+                    message = f"Склад {warehouse}, пакет с позиции {offset + 1}: {error}"
+                    result["errors"].append(message)
+                    logger.error("%s", message)
+                    if error.status_code in (401, 403, 429):
+                        raise RuntimeError(
+                            f"Остановка прохода: WB ограничил или отклонил запросы (HTTP {error.status_code}). "
+                            "Остальные пакеты не отправлялись."
+                        ) from error
 
         result["status"] = "completed" if not result["errors"] else "completed_with_errors"
         result["message"] = (
