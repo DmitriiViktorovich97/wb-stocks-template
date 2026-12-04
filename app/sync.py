@@ -43,7 +43,10 @@ def _load_marking_codes(path):
     if not file_path.is_file():
         return {}
     codes = {}
-    for line_number, raw in enumerate(file_path.read_text(encoding="utf-8-sig").splitlines(), 1):
+        # GS1 uses ASCII group separator (\\x1d) inside DataMatrix codes.
+    # splitlines() treats it as a line break and corrupts the SGTIN.
+    # Split only on actual newline characters.
+    for line_number, raw in enumerate(file_path.read_text(encoding="utf-8-sig").split("\\n"), 1):
         code = raw.strip()
         if not code:
             continue
