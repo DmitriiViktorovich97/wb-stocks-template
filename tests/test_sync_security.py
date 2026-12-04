@@ -33,6 +33,7 @@ class WriteAuthorizationTests(unittest.TestCase):
             client.get_fbs_orders.return_value = []
             client.get_order_statuses.return_value = {}
             client.get_new_orders.return_value = []
+            client.get_stocks.return_value = [{"chrtId": 1001, "amount": 5}]
             result = run_sync(config, logging.getLogger("test-security"), dry_run=explicit_dry_run)
         return result, client
 
@@ -41,13 +42,14 @@ class WriteAuthorizationTests(unittest.TestCase):
             with self.subTest(DRY_RUN=dry_run_flag, ALLOW_REAL_WRITES=allow_real_writes):
                 result, client = self.run_case(dry_run_flag, allow_real_writes)
                 self.assertEqual(result["status"], "completed")
-                client.update_stock.assert_not_called()
+                client.update_stocks.assert_not_called()
 
     def test_both_flags_authorize_scheduled_real_put(self):
         result, client = self.run_case(False, True)
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["updated"], 1)
-        client.update_stock.assert_called_once_with("1", 1001, 5)
+        client.update_stocks.assert_called_once_with("1", [{"chrtId": 1001, "amount": 5}])
+        client.get_stocks.assert_called_once_with("1", [1001])
 
     def test_explicit_dry_run_cannot_be_overridden_by_config(self):
         result, client = self.run_case(False, True, explicit_dry_run=True)
