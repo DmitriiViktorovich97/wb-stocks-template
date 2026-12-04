@@ -7,8 +7,8 @@
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
-# Заполнить WB_TOKEN в .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Заполнить WB_TOKEN в .env; если .env уже существовал, обновить STOCKS_CSV и WB_WAREHOUSE_MAP, не затирая токен
 .\.venv\Scripts\python.exe main.py
 ```
 
