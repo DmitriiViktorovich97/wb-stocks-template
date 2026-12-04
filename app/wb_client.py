@@ -37,17 +37,18 @@ class WBClient:
 
     @staticmethod
     def _retry_after(response, fallback):
-        value = response.headers.get("Retry-After")
+        # WB указывает точное время повтора именно в X-Ratelimit-Retry.
+        value = response.headers.get("X-Ratelimit-Retry") or response.headers.get("Retry-After")
         if not value:
             return fallback
         try:
-            return max(1.0, float(value))
+            return max(1.0, float(value)) + 1.0
         except ValueError:
             try:
                 target = parsedate_to_datetime(value)
                 if target.tzinfo is None:
                     target = target.replace(tzinfo=timezone.utc)
-                return max(1.0, (target - datetime.now(timezone.utc)).total_seconds())
+                return max(1.0, (target - datetime.now(timezone.utc)).total_seconds()) + 1.0
             except (TypeError, ValueError, OverflowError):
                 return fallback
 
@@ -100,10 +101,16 @@ class WBClient:
                 or response.status_code >= 500
             )
             if retry_transient and retryable:
+                # После сообщения о блокировке повторять запросы бессмысленно:
+                # каждый 4XX в Marketplace дополнительно расходует лимит.
+                if response.status_code == 429 and "banned for repeated 429" in response_text.lower():
+                    raise WBAPIError(response.status_code, method, url, response_text)
+                if attempt >= 3:
+                    raise WBAPIError(response.status_code, method, url, response_text)
                 fallback = min(60, 2 ** min(attempt - 1, 6))
                 delay = self._retry_after(response, fallback)
                 self.logger.warning(
-                    "WB API временно недоступен (HTTP %s). Повтор через %.1f сек.",
+                    "WB API временно недоступен (HTTP %s). Повтор строго по заголовку лимита через %.1f сек.",
                     response.status_code, delay,
                 )
                 time.sleep(delay)
@@ -198,15 +205,51 @@ class WBClient:
         )
         return barcode_map
 
-    def update_stock(self, warehouse_id, chrt_id, amount):
-        url = (
+    def _stocks_url(self, warehouse_id):
+        return (
             f"{self.marketplace_url}/api/v3/stocks/"
             f"{quote(str(warehouse_id), safe='')}"
         )
+
+    def update_stocks(self, warehouse_id, stocks):
+        """Обновить пакет остатков одного склада (до 1000 chrtId за запрос)."""
+        normalized = [
+            {"chrtId": int(item["chrtId"]), "amount": int(item["amount"])}
+            for item in stocks
+        ]
+        if not normalized:
+            return None
+        if len(normalized) > 1000:
+            raise ValueError("За один запрос WB можно отправить не более 1000 остатков")
         return self.request(
-            "PUT",
-            url,
-            json_body={"stocks": [{"chrtId": int(chrt_id), "amount": int(amount)}]},
+            "PUT", self._stocks_url(warehouse_id),
+            json_body={"stocks": normalized},
+        )
+
+    def get_stocks(self, warehouse_id, chrt_ids):
+        """Прочитать фактически сохранённые остатки для проверки PUT."""
+        ids = list(dict.fromkeys(int(value) for value in chrt_ids))
+        if not ids:
+            return []
+        if len(ids) > 1000:
+            raise ValueError("За один запрос WB можно прочитать не более 1000 chrtId")
+        response = self.request(
+            "POST", self._stocks_url(warehouse_id),
+            json_body={"chrtIds": ids},
+        )
+        data = response.json()
+        if isinstance(data, dict):
+            values = data.get("stocks")
+        else:
+            values = data
+        if not isinstance(values, list):
+            raise RuntimeError(f"Неожиданный ответ API остатков: {data}")
+        return values
+
+    def update_stock(self, warehouse_id, chrt_id, amount):
+        """Совместимость со старым одиночным вызовом."""
+        return self.update_stocks(
+            warehouse_id, [{"chrtId": chrt_id, "amount": amount}]
         )
 
 
