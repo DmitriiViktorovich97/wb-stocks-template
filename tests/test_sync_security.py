@@ -57,6 +57,30 @@ class WriteAuthorizationTests(unittest.TestCase):
 
 
 class TokenLoggingTests(unittest.TestCase):
+    def test_sgtin_values_are_redacted_from_request_logs(self):
+        logger = logging.getLogger("test-sgtin-redaction")
+        logger.setLevel(logging.INFO)
+        code = "010208188893599621ABC123\\x1d93SECRET"
+        with self.assertLogs(logger, level="INFO") as captured:
+            client = WBClient(
+                token="test-token",
+                marketplace_url="https://marketplace.example",
+                content_url="https://content.example",
+                logger=logger,
+            )
+            response = SimpleNamespace(
+                status_code=204, ok=True, text="", headers={},
+            )
+            with patch.object(client.session, "request", return_value=response):
+                client.request(
+                    "PUT", "https://marketplace.example/orders/1/meta/sgtin",
+                    json_body={"sgtins": [code]}, sensitive_body=True,
+                )
+        output = "\\n".join(captured.output)
+        self.assertNotIn("SECRET", output)
+        self.assertIn("***REDACTED***", output)
+
+
     def test_authorization_token_is_redacted_from_request_logs(self):
         logger = logging.getLogger("test-token-redaction")
         logger.setLevel(logging.INFO)
