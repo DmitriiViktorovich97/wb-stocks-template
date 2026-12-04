@@ -38,7 +38,7 @@ button:disabled{opacity:.5;cursor:wait}pre{white-space:pre-wrap;overflow-wrap:an
 <p>Начало: <span id="started">—</span></p>
 <p>Завершение: <span id="finished">—</span></p>
 <p>Длительность: <span id="duration">—</span></p>
-<p id="message" class="muted">Ожидание первого прохода.</p>
+<p id="message" class="muted">Ожидание первого прохода.</p>\n<h3>Склады</h3><pre id="warehouses">Нет данных</pre>\n<p>Заказов вычтено: <strong id="ordersCount">0</strong> · Кодировок маркировки закреплено: <strong id="markingAssigned">0</strong></p>
 </section>
 <section><h2>Ошибки последнего прохода</h2><pre id="errors">Нет ошибок</pre></section>
 <p class="muted">Подробные запросы и ответы записываются в logs/sync.log. Токен авторизации в логах скрывается.</p>
@@ -57,7 +57,7 @@ async function refresh(){
     document.getElementById('started').textContent=s.started_at||'—';
     document.getElementById('finished').textContent=s.finished_at||'—';
     document.getElementById('duration').textContent=s.duration_seconds==null?'—':s.duration_seconds+' сек.';
-    document.getElementById('message').textContent=s.message||'';
+    document.getElementById('message').textContent=s.message||'';\n    document.getElementById('warehouses').textContent=JSON.stringify(s.warehouses||{},null,2);\n    document.getElementById('ordersCount').textContent=s.orders_count??0;\n    document.getElementById('markingAssigned').textContent=s.marking_assigned??0;
     document.getElementById('errors').textContent=(s.errors||[]).join('\\n')||'Нет ошибок';
     document.getElementById('run').disabled=s.status==='running';
   }catch(e){document.getElementById('notice').textContent='Не удалось получить состояние';}
