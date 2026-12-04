@@ -1,7 +1,7 @@
 """HTTP-клиент учебного WB API с подробным логированием и повторами."""
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from urllib.parse import quote
 
@@ -203,4 +203,86 @@ class WBClient:
             "PUT",
             url,
             json_body={"stocks": [{"chrtId": int(chrt_id), "amount": int(amount)}]},
+        )
+
+
+    def get_fbs_orders(self):
+        """Получить заказы FBS за последние 90 дней с постраничной выборкой."""
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(days=89)
+        orders = []
+        cursor_start = start
+        while cursor_start < now:
+            cursor_end = min(cursor_start + timedelta(days=29, seconds=86399), now)
+            date_from = int(cursor_start.timestamp())
+            date_to = int(cursor_end.timestamp())
+            next_id = 0
+            while True:
+                url = (
+                    f"{self.marketplace_url}/api/v3/orders?limit=1000&next={next_id}"
+                    f"&dateFrom={date_from}&dateTo={date_to}"
+                )
+                response = self.request("GET", url)
+                try:
+                    data = response.json()
+                except ValueError as error:
+                    raise RuntimeError("WB Orders API вернул невалидный JSON") from error
+                batch = data.get("orders")
+                if not isinstance(batch, list):
+                    raise RuntimeError(f"Неожиданный ответ Orders API: {data}")
+                orders.extend(batch)
+                next_value = data.get("next", 0)
+                if not batch or not next_value or int(next_value) == int(next_id):
+                    break
+                next_id = int(next_value)
+            cursor_start = cursor_end + timedelta(seconds=1)
+        self.logger.info("Получено сборочных заданий FBS за 90 дней: %s", len(orders))
+        return orders
+
+    def get_order_statuses(self, order_ids):
+        """Получить статусы FBS-заказов пакетами до 1000 ID."""
+        result = {}
+        ids = list(dict.fromkeys(int(value) for value in order_ids))
+        for offset in range(0, len(ids), 1000):
+            batch = ids[offset:offset + 1000]
+            response = self.request(
+                "POST",
+                f"{self.marketplace_url}/api/v3/orders/status",
+                json_body={"orders": batch},
+            )
+            data = response.json()
+            for order in data.get("orders", []):
+                result[int(order["id"])] = order
+        return result
+
+    def get_order_meta(self, order_ids):
+        """Получить метаданные маркировки FBS-заказов пакетами до 100."""
+        result = {}
+        ids = list(dict.fromkeys(int(value) for value in order_ids))
+        for offset in range(0, len(ids), 100):
+            batch = ids[offset:offset + 100]
+            response = self.request(
+                "POST",
+                f"{self.marketplace_url}/api/marketplace/v3/orders/meta",
+                json_body={"orders": batch},
+            )
+            data = response.json()
+            for order in data.get("orders", []):
+                result[int(order["id"])] = order.get("metaDetails", [])
+        return result
+
+    def get_new_orders(self):
+        response = self.request(
+            "GET", f"{self.marketplace_url}/api/v3/orders/new"
+        )
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("orders"), list):
+            raise RuntimeError(f"Неожиданный ответ новых FBS-заказов: {data}")
+        return data["orders"]
+
+    def add_sgtin(self, order_id, code):
+        return self.request(
+            "PUT",
+            f"{self.marketplace_url}/api/v3/orders/{int(order_id)}/meta/sgtin",
+            json_body={"sgtins": [code]},
         )
