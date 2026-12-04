@@ -25,7 +25,7 @@ button:disabled{opacity:.5;cursor:wait}pre{white-space:pre-wrap;overflow-wrap:an
 <h1>Синхронизация остатков WB FBS</h1>
 <p class="muted">Страница обновляется автоматически каждые 15 секунд.</p>
 <section>
-<button id="run" onclick="runCheck()">Проверка — запустить один проход</button>
+<button id="run" onclick="runCheck()">Запустить синхронизацию</button>
 <span id="notice" class="muted"></span>
 </section>
 <section>
@@ -69,7 +69,7 @@ async function refresh(){
 }
 async function runCheck(){
   const notice=document.getElementById('notice');
-  notice.textContent=' Запускаю...';
+  notice.textContent=' Запускаю проход в режиме, заданном настройками .env...';
   try{
     const response=await fetch('/api/run-once',{method:'POST'});
     const data=await response.json();
