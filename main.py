@@ -61,9 +61,12 @@ class SyncRunner:
     def start_background(self):
         if self.lock.locked():
             return False
+        # Manual launch follows the same two-key authorization as scheduled runs.
+        # DRY_RUN=false and ALLOW_REAL_WRITES=true are both required for WB writes.
         thread = threading.Thread(
-            target=self.run, kwargs={"dry_run": True},
-            name="manual-dry-run-check", daemon=True
+            target=self.run,
+            name="manual-sync",
+            daemon=True
         )
         thread.start()
         return True
