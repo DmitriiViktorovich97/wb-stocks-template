@@ -21,10 +21,11 @@ class WBAPIError(Exception):
 
 class WBClient:
     RETRYABLE_STATUS_CODES = {408, 425, 429}
-    # Общий лимитер для всех экземпляров клиента в одном процессе.
-    # После 429 сохраняем интервал, объявленный самим API, и не шлём
-    # следующий запрос к остаткам раньше восстановления лимита.
-    _stock_rate_state = {}
+    # Общий лимитер Marketplace API для всех экземпляров клиента в процессе.
+    # Прокси может применять общий лимит сразу ко всем методам (/orders,
+    # /orders/status, /stocks и т.д.), поэтому ключуемся по базовому URL,
+    # а не по отдельному endpoint.
+    _marketplace_rate_state = {}
 
     def __init__(self, token, marketplace_url, content_url, timeout=30, logger=None):
         self.marketplace_url = marketplace_url.rstrip("/")
@@ -56,24 +57,22 @@ class WBClient:
             except (TypeError, ValueError, OverflowError):
                 return fallback
 
-    @classmethod
-    def _stock_rate_key(cls, url):
-        marker = "/api/v3/stocks/"
-        if marker not in url:
-            return None
-        return url.split(marker, 1)[0] + marker
+    def _marketplace_rate_key(self, url):
+        prefix = self.marketplace_url + "/api/"
+        return self.marketplace_url if url.startswith(prefix) else None
 
-    def _wait_stock_rate_limit(self, url):
-        key = self._stock_rate_key(url)
+    def _wait_marketplace_rate_limit(self, url):
+        key = self._marketplace_rate_key(url)
         if key is None:
             return
-        state = self._stock_rate_state.get(key)
-        if not state:
+        state = self._marketplace_rate_state.get(key)
+        if not state or state["interval"] <= 0:
             return
         wait = state["last"] + state["interval"] - time.monotonic()
         if wait > 0:
             self.logger.warning(
-                "Пауза по лимиту API остатков: %.1f сек. (интервал из заголовков WB)",
+                "Пауза общего лимита Marketplace API: %.1f сек. "
+                "(интервал рассчитан по заголовкам 429)",
                 wait,
             )
             time.sleep(wait)
@@ -85,7 +84,7 @@ class WBClient:
         attempt = 0
         while True:
             attempt += 1
-            self._wait_stock_rate_limit(url)
+            self._wait_marketplace_rate_limit(url)
             safe_headers = dict(self.session.headers)
             safe_headers["Authorization"] = "***REDACTED***"
             logged_body = {"sgtins": ["***REDACTED***"]} if sensitive_body else json_body
@@ -109,18 +108,28 @@ class WBClient:
                 time.sleep(delay)
                 continue
 
-            stock_rate_key = self._stock_rate_key(url)
-            if stock_rate_key is not None:
-                state = self._stock_rate_state.setdefault(
-                    stock_rate_key, {"interval": 0.0, "last": 0.0}
+            marketplace_rate_key = self._marketplace_rate_key(url)
+            if marketplace_rate_key is not None:
+                state = self._marketplace_rate_state.setdefault(
+                    marketplace_rate_key, {"interval": 0.0, "last": 0.0}
                 )
                 state["last"] = time.monotonic()
                 if response.status_code == 429:
                     try:
+                        retry = self._retry_after(response, 0.0)
                         reset = float(response.headers.get("X-Ratelimit-Reset", "0"))
                         burst = max(1.0, float(response.headers.get("X-Ratelimit-Limit", "1")))
-                        if reset > 0:
-                            state["interval"] = max(state["interval"], reset / burst + 1.0)
+                        interval = max(retry, reset / burst + 1.0 if reset > 0 else 0.0)
+                        if interval > 0:
+                            state["interval"] = max(state["interval"], interval)
+                        self.logger.warning(
+                            "Marketplace API сообщил общий лимит: retry=%s reset=%s burst=%s; "
+                            "следующие запросы к Marketplace будут разнесены минимум на %.1f сек.",
+                            response.headers.get("X-Ratelimit-Retry"),
+                            response.headers.get("X-Ratelimit-Reset"),
+                            response.headers.get("X-Ratelimit-Limit"),
+                            state["interval"],
+                        )
                     except (TypeError, ValueError):
                         pass
 
