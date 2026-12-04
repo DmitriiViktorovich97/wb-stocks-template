@@ -138,7 +138,7 @@ def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger):
     return targets
 
 
-def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=None):
+def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=None, new_orders=None):
     """Запоминает доступность SGTIN у новых заказов и прикрепляет к confirm."""
     state_path = getattr(config, "MARKING_STATE_FILE", "./marking_state.json")
     state = _load_marking_state(state_path)
@@ -150,7 +150,8 @@ def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=
         return {"eligible": 0, "assigned": 0, "errors": []}
 
     errors = []
-    new_orders = client.get_new_orders()
+    if new_orders is None:
+        new_orders = client.get_new_orders()
     for order in new_orders:
         article = _order_article(order)
         if article not in marked_articles:
@@ -250,6 +251,9 @@ def run_sync(config, logger=None, dry_run=None):
         )
         barcode_map = client.get_barcode_map()
 
+        # Сначала фиксируем новые задания для маркировки, затем читаем текущие статусы.
+        new_orders = client.get_new_orders()
+
         # Заказы учитываются только на том seller warehouse, который указан в самом заказе.
         orders = client.get_fbs_orders()
         ids = [int(order["id"]) for order in orders if order.get("id") is not None]
@@ -283,7 +287,7 @@ def run_sync(config, logger=None, dry_run=None):
 
         # Сначала проверяем маркировку, чтобы ошибка файла/метаданных не возникла
         # уже после того, как часть остатков была записана.
-        marking = _prepare_marking(client, config, real_writes, logger, orders, statuses)
+        marking = _prepare_marking(client, config, real_writes, logger, orders, statuses, new_orders)
         result["marking_assigned"] = marking["assigned"]
         result["errors"].extend(marking["errors"])
 
