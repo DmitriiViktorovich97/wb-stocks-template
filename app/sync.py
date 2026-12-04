@@ -1,7 +1,10 @@
-"""Один полный проход синхронизации CSV с остатками FBS."""
+"""Синхронизация остатков FBS по складам, заказов и маркировки."""
+import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from app.csv_reader import CsvValidationError, read_stocks
 from app.wb_client import WBAPIError, WBClient
@@ -11,168 +14,279 @@ def utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _build_targets(stocks, barcode_map):
-    """Build one update per chrtId, rejecting ambiguous barcode aliases."""
-    by_chrt_id = {}
-    for barcode, chrt_id in barcode_map.items():
-        by_chrt_id.setdefault(chrt_id, []).append(barcode)
+def _load_marking_state(path):
+    file_path = Path(path)
+    if not file_path.is_file():
+        return {"eligible_orders": {}}
+    try:
+        data = json.loads(file_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("state must be object")
+        data.setdefault("eligible_orders", {})
+        return data
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"Не удалось прочитать состояние маркировки {file_path}: {error}")
 
-    if not stocks:
-        return [
-            (", ".join(sorted(barcodes)), chrt_id, 0)
-            for chrt_id, barcodes in sorted(by_chrt_id.items())
-        ]
 
-    missing = sorted(set(stocks) - set(barcode_map))
-    if missing:
-        preview = ", ".join(missing[:20])
-        suffix = "..." if len(missing) > 20 else ""
+def _save_marking_state(path, state):
+    file_path = Path(path)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = file_path.with_suffix(file_path.suffix + ".tmp")
+    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(file_path)
+
+
+def _load_marking_codes(path):
+    file_path = Path(path)
+    if not file_path.is_file():
+        return {}
+    codes = {}
+    for line_number, raw in enumerate(file_path.read_text(encoding="utf-8-sig").splitlines(), 1):
+        code = raw.strip()
+        if not code:
+            continue
+        match = re.search(r"01(\d{14})", code)
+        if not match:
+            raise RuntimeError(f"Файл маркировки: строка {line_number} не содержит AI (01) с GTIN-14")
+        barcode = match.group(1)[1:]
+        if barcode in codes and codes[barcode] != code:
+            raise RuntimeError(f"В файле маркировки несколько кодов для баркода {barcode}")
+        codes[barcode] = code
+    return codes
+
+
+def _order_article(order):
+    product = order.get("product") or {}
+    return str(order.get("article") or product.get("article") or "").strip()
+
+
+def _order_skus(order):
+    product = order.get("product") or {}
+    return [str(value).strip() for value in (order.get("skus") or product.get("skus") or [])]
+
+
+def _meta_has_sgtin(meta_details):
+    for item in meta_details or []:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or item.get("type") or "").lower()
+        if key == "sgtin" and item.get("value"):
+            return True
+    return False
+
+
+def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger):
+    unknown = sorted(stocks.warehouse_names - set(warehouse_map))
+    if unknown:
         raise RuntimeError(
-            f"Не найдены карточки WB для {len(missing)} баркодов: "
-            f"{preview}{suffix}. Обновления не отправлялись."
+            "В CSV обнаружены неизвестные склады: " + ", ".join(unknown) +
+            ". Для них не будут отправляться обновления."
         )
+
+    by_warehouse_chrt = {}
+    for (warehouse_name, barcode), amount in stocks.items():
+        chrt_id = barcode_map.get(barcode)
+        if chrt_id is None:
+            logger.error("Баркод %s на складе '%s' отсутствует в карточках WB; строка пропущена",
+                         barcode, warehouse_name)
+            continue
+        by_warehouse_chrt.setdefault((warehouse_name, chrt_id), []).append((barcode, amount))
 
     targets = []
-    ambiguous = []
-    for chrt_id, barcodes in sorted(by_chrt_id.items()):
-        present = sorted(barcode for barcode in barcodes if barcode in stocks)
-        if not present:
-            continue
-
-        if len(barcodes) > 1:
-            absent = sorted(set(barcodes) - set(present))
-            if absent:
-                ambiguous.append(
-                    f"chrtId {chrt_id}: в CSV есть {', '.join(present)}, "
-                    f"отсутствуют {', '.join(absent)}"
-                )
-                continue
-
-            amounts = {stocks[barcode] for barcode in present}
-            if len(amounts) > 1:
-                details = ", ".join(
-                    f"{barcode}={stocks[barcode]}" for barcode in present
-                )
-                ambiguous.append(f"chrtId {chrt_id}: разные остатки ({details})")
-                continue
-
-        targets.append((", ".join(present), chrt_id, stocks[present[0]]))
-
-    if ambiguous:
-        preview = "; ".join(ambiguous[:10])
-        suffix = "..." if len(ambiguous) > 10 else ""
-        raise RuntimeError(
-            "Неоднозначное соответствие баркодов и chrtId. "
-            "Синхронизация остановлена до отправки изменений: "
-            f"{preview}{suffix}"
-        )
-
+    for (warehouse_name, chrt_id), items in sorted(by_warehouse_chrt.items()):
+        amounts = {amount for _, amount in items}
+        if len(amounts) > 1:
+            details = ", ".join(f"{barcode}={amount}" for barcode, amount in items)
+            logger.error(
+                "Конфликт баркодов одного chrtId: склад '%s', chrtId %s, %s. "
+                "Для безопасности остаток установлен в 0.",
+                warehouse_name, chrt_id, details,
+            )
+            stock_amount = 0
+        else:
+            stock_amount = items[0][1]
+        warehouse_id = str(warehouse_map[warehouse_name])
+        ordered = order_counts.get((warehouse_id, int(chrt_id)), 0)
+        final_amount = max(0, int(stock_amount) - int(ordered))
+        targets.append({
+            "warehouse": warehouse_name,
+            "warehouse_id": warehouse_id,
+            "barcodes": [barcode for barcode, _ in items],
+            "chrt_id": int(chrt_id),
+            "source_amount": int(stock_amount),
+            "orders": int(ordered),
+            "amount": final_amount,
+        })
     return targets
+
+
+def _prepare_marking(client, config, real_writes, logger):
+    """Запоминает доступность SGTIN у новых заказов и прикрепляет к confirm."""
+    state_path = getattr(config, "MARKING_STATE_FILE", "./marking_state.json")
+    state = _load_marking_state(state_path)
+    eligible = state["eligible_orders"]
+    marked_articles = set(getattr(config, "MARKED_ARTICLES", {"TS-0163", "TS-0482"}))
+    codes = _load_marking_codes(getattr(config, "MARKING_CODES_FILE", "./data/коды_маркировки.txt"))
+    if not codes:
+        logger.warning("Файл кодов маркировки отсутствует или пуст; маркировка пропущена")
+        return {"eligible": 0, "assigned": 0, "errors": []}
+
+    errors = []
+    new_orders = client.get_new_orders()
+    for order in new_orders:
+        article = _order_article(order)
+        if article not in marked_articles:
+            continue
+        meta_keys = {str(value).lower() for value in (order.get("requiredMeta") or [])}
+        meta_keys.update(str(value).lower() for value in (order.get("optionalMeta") or []))
+        if "sgtin" not in meta_keys:
+            errors.append(f"Заказ {order.get('id')} ({article}): WB не сообщил доступность SGTIN в requiredMeta/optionalMeta")
+            continue
+        order_id = str(order.get("id"))
+        matching = sorted(set(_order_skus(order)) & set(codes))
+        if not matching:
+            errors.append(f"Заказ {order_id} ({article}): нет кода маркировки для его баркода")
+            continue
+        eligible[order_id] = {"barcode": matching[0], "article": article}
+
+    orders = client.get_fbs_orders()
+    order_ids = [int(order["id"]) for order in orders if order.get("id") is not None]
+    statuses = client.get_order_statuses(order_ids) if order_ids else {}
+    confirmed = []
+    for order in orders:
+        order_id = str(order.get("id"))
+        status = statuses.get(int(order_id), {}).get("supplierStatus")
+        if status != "confirm" or _order_article(order) not in marked_articles:
+            continue
+        if order_id in eligible:
+            confirmed.append((order, eligible[order_id]))
+
+    assigned = 0
+    if confirmed:
+        meta_by_id = client.get_order_meta([int(order["id"]) for order, _ in confirmed])
+        used_barcodes = set()
+        for order, candidate in confirmed:
+            order_id = int(order["id"])
+            details = meta_by_id.get(order_id, [])
+            if _meta_has_sgtin(details):
+                eligible.pop(str(order_id), None)
+                continue
+            barcode = candidate["barcode"]
+            if barcode in used_barcodes:
+                errors.append(f"Заказ {order_id}: код для баркода {barcode} уже выбран в этом проходе")
+                continue
+            code = codes.get(barcode)
+            if not code:
+                errors.append(f"Заказ {order_id}: отсутствует SGTIN для баркода {barcode}")
+                continue
+            if real_writes:
+                try:
+                    client.add_sgtin(order_id, code)
+                    assigned += 1
+                    used_barcodes.add(barcode)
+                    eligible.pop(str(order_id), None)
+                    logger.info("SGTIN закреплён: orderId=%s article=%s barcode=%s", order_id,
+                                candidate.get("article"), barcode)
+                except WBAPIError as error:
+                    errors.append(f"Не удалось закрепить SGTIN за заказом {order_id}: {error}")
+            else:
+                logger.info("DRY RUN: SGTIN будет закреплён за orderId=%s barcode=%s",
+                            order_id, barcode)
+    state["eligible_orders"] = eligible
+    _save_marking_state(state_path, state)
+    return {"eligible": len(eligible), "assigned": assigned, "errors": errors}
 
 
 def run_sync(config, logger=None, dry_run=None):
     logger = logger or logging.getLogger("sync")
     started = time.monotonic()
     result = {
-        "status": "running",
-        "started_at": utc_now(),
-        "finished_at": None,
-        "duration_seconds": None,
-        "total": 0,
-        "updated": 0,
-        "errors": [],
-        "message": "",
+        "status": "running", "started_at": utc_now(), "finished_at": None,
+        "duration_seconds": None, "total": 0, "updated": 0, "errors": [],
+        "message": "", "warehouses": {}, "orders_count": 0, "marking_assigned": 0,
     }
-
-    # Manual checks and --once can force dry_run=True. Scheduled writes require
-    # BOTH DRY_RUN=false and ALLOW_REAL_WRITES=true (two explicit opt-ins).
-    real_writes_authorized = (
-        not getattr(config, "DRY_RUN", True)
-        and getattr(config, "ALLOW_REAL_WRITES", False)
-    )
-    # An explicit dry_run=True can only make execution safer; False never
-    # bypasses the two configuration switches.
-    dry_run = dry_run is True or not real_writes_authorized
-
+    authorized = not getattr(config, "DRY_RUN", True) and getattr(config, "ALLOW_REAL_WRITES", False)
+    real_writes = authorized and dry_run is not True
     try:
         stocks = read_stocks(config.STOCKS_CSV)
-        is_empty_export = len(stocks) == 0
+        for warning in stocks.warnings:
+            logger.warning("CSV: %s", warning)
+            result["errors"].append(warning)
 
         client = WBClient(
-            token=config.TOKEN,
-            marketplace_url=config.MARKETPLACE_URL,
-            content_url=config.CONTENT_URL,
-            timeout=config.REQUEST_TIMEOUT,
+            token=config.TOKEN, marketplace_url=config.MARKETPLACE_URL,
+            content_url=config.CONTENT_URL, timeout=config.REQUEST_TIMEOUT,
             logger=logging.getLogger("wb"),
         )
         barcode_map = client.get_barcode_map()
 
-        if is_empty_export:
-            logger.warning(
-                "Получен корректный пустой CSV с заголовком. "
-                "Подготовлено обнуление остатков всех уникальных размеров карточек продавца."
-            )
+        # Заказы учитываются только на том seller warehouse, который указан в самом заказе.
+        orders = client.get_fbs_orders()
+        ids = [int(order["id"]) for order in orders if order.get("id") is not None]
+        statuses = client.get_order_statuses(ids) if ids else {}
+        order_counts = {}
+        for order in orders:
+            order_id = int(order.get("id", 0))
+            status = statuses.get(order_id, {}).get("supplierStatus")
+            if status not in ("new", "confirm"):
+                continue
+            warehouse_id = str(order.get("warehouseId", ""))
+            chrt_id = order.get("chrtId")
+            if not warehouse_id or chrt_id is None:
+                logger.warning("Заказ %s без warehouseId/chrtId; не вычитаю из остатков", order_id)
+                continue
+            key = (warehouse_id, int(chrt_id))
+            order_counts[key] = order_counts.get(key, 0) + 1
+        result["orders_count"] = sum(order_counts.values())
 
-        targets = _build_targets(stocks, barcode_map)
+        targets = _build_targets(stocks, barcode_map, config.WAREHOUSE_MAP, order_counts, logger)
         result["total"] = len(targets)
-
-        if dry_run:
-            for index, (barcode, chrt_id, amount) in enumerate(targets, start=1):
+        for target in targets:
+            warehouse = target["warehouse"]
+            result["warehouses"].setdefault(warehouse, {"total": 0, "updated": 0})
+            result["warehouses"][warehouse]["total"] += 1
+            if not real_writes:
                 logger.info(
-                    "DRY RUN %s/%s barcodes=%s chrtId=%s amount=%s; PUT пропущен",
-                    index, len(targets), barcode, chrt_id, amount,
+                    "DRY RUN warehouse=%s(%s) barcodes=%s chrtId=%s source=%s orders=%s final=%s",
+                    warehouse, target["warehouse_id"], ",".join(target["barcodes"]),
+                    target["chrt_id"], target["source_amount"], target["orders"], target["amount"],
                 )
-            result["status"] = "completed"
-            result["message"] = (
-                f"Проверка завершена в DRY_RUN. Подготовлено обновлений: "
-                f"{len(targets)}. Запросы изменения остатков не отправлялись."
-            )
-        else:
-            logger.warning(
-                "DRY_RUN отключён и ALLOW_REAL_WRITES=true: разрешены реальные PUT-запросы."
-            )
-            for index, (barcode, chrt_id, amount) in enumerate(targets, start=1):
-                try:
-                    response = client.update_stock(
-                        config.WAREHOUSE_ID, chrt_id, amount
-                    )
-                    result["updated"] += 1
-                    logger.info(
-                        "STOCK UPDATED %s/%s barcodes=%s chrtId=%s amount=%s http=%s",
-                        index, len(targets), barcode, chrt_id, amount,
-                        response.status_code,
-                    )
-                except WBAPIError as error:
-                    message = (
-                        f"Баркоды {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
-                    )
-                    result["errors"].append(message)
-                    logger.error("%s", message)
-                    if error.status_code in (401, 403):
-                        raise RuntimeError(
-                            f"Остановка прохода: API отклонил авторизацию (HTTP "
-                            f"{error.status_code}). Проверьте токен и его категории."
-                        ) from error
-                except Exception as error:
-                    message = (
-                        f"Баркоды {barcode}, chrtId {chrt_id}, остаток {amount}: {error}"
-                    )
-                    result["errors"].append(message)
-                    logger.exception("Ошибка при обновлении остатка: %s", message)
+                continue
+            try:
+                response = client.update_stock(target["warehouse_id"], target["chrt_id"], target["amount"])
+                result["updated"] += 1
+                result["warehouses"][warehouse]["updated"] += 1
+                logger.info(
+                    "STOCK UPDATED warehouse=%s(%s) barcodes=%s chrtId=%s source=%s orders=%s final=%s http=%s",
+                    warehouse, target["warehouse_id"], ",".join(target["barcodes"]),
+                    target["chrt_id"], target["source_amount"], target["orders"],
+                    target["amount"], response.status_code,
+                )
+            except WBAPIError as error:
+                message = f"Склад {warehouse}, chrtId {target['chrt_id']}: {error}"
+                result["errors"].append(message)
+                logger.error("%s", message)
+                if error.status_code in (401, 403):
+                    raise RuntimeError(
+                        f"Остановка прохода: API отклонил авторизацию (HTTP {error.status_code})"
+                    ) from error
 
-            result["status"] = "completed" if not result["errors"] else "completed_with_errors"
-            result["message"] = (
-                "Синхронизация завершена"
-                if not result["errors"]
-                else f"Синхронизация завершена с ошибками: {len(result['errors'])}"
-            )
+        marking = _prepare_marking(client, config, real_writes, logger)
+        result["marking_assigned"] = marking["assigned"]
+        result["errors"].extend(marking["errors"])
+        result["status"] = "completed" if not result["errors"] else "completed_with_errors"
+        result["message"] = (
+            f"Синхронизация завершена. Обновлено {result['updated']} из {result['total']} позиций; "
+            f"заказов вычтено: {result['orders_count']}; кодов маркировки закреплено: "
+            f"{result['marking_assigned']}."
+        )
+        if not real_writes:
+            result["message"] += " DRY_RUN: реальные изменения не отправлялись."
     except CsvValidationError as error:
         result["status"] = "failed"
         result["errors"].extend(error.errors)
-        result["message"] = "CSV не прошёл проверку. В WB ничего не отправлялось."
+        result["message"] = "CSV не прошёл структурную проверку; изменения в WB не отправлялись."
         logger.error("%s", result["message"])
-        for item in error.errors:
-            logger.error("CSV: %s", item)
     except Exception as error:
         result["status"] = "failed"
         result["errors"].append(str(error))
@@ -182,8 +296,8 @@ def run_sync(config, logger=None, dry_run=None):
     result["finished_at"] = utc_now()
     result["duration_seconds"] = round(time.monotonic() - started, 2)
     logger.info(
-        "SYNC FINISHED status=%s updated=%s/%s errors=%s duration=%ss",
-        result["status"], result["updated"], result["total"],
-        len(result["errors"]), result["duration_seconds"],
+        "SYNC FINISHED status=%s updated=%s/%s orders=%s marking=%s errors=%s duration=%ss",
+        result["status"], result["updated"], result["total"], result["orders_count"],
+        result["marking_assigned"], len(result["errors"]), result["duration_seconds"],
     )
     return result
