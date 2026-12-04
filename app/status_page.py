@@ -39,7 +39,8 @@ button:disabled{opacity:.5;cursor:wait}pre{white-space:pre-wrap;overflow-wrap:an
 <p>Завершение: <span id="finished">—</span></p>
 <p>Длительность: <span id="duration">—</span></p>
 <p id="message" class="muted">Ожидание первого прохода.</p>
-<h3>Склады</h3><pre id="warehouses">Нет данных</pre>\n<p>Заказов вычтено: <strong id="ordersCount">0</strong> · Кодировок маркировки закреплено: <strong id="markingAssigned">0</strong></p>
+<h3>Склады</h3><pre id="warehouses">Нет данных</pre>
+<p>Заказов вычтено: <strong id="ordersCount">0</strong> · Кодировок маркировки закреплено: <strong id="markingAssigned">0</strong></p>
 </section>
 <section><h2>Ошибки последнего прохода</h2><pre id="errors">Нет ошибок</pre></section>
 <p class="muted">Подробные запросы и ответы записываются в logs/sync.log. Токен авторизации в логах скрывается.</p>
