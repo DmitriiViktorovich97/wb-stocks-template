@@ -176,11 +176,12 @@ def _prepare_marking(client, config, real_writes, logger):
             order_id = int(order["id"])
             details = meta_by_id.get(order_id, [])
             if _meta_has_sgtin(details):
+                used_barcodes.add(candidate["barcode"])
                 eligible.pop(str(order_id), None)
                 continue
             barcode = candidate["barcode"]
             if barcode in used_barcodes:
-                errors.append(f"Заказ {order_id}: код для баркода {barcode} уже выбран в этом проходе")
+                errors.append(f"Заказ {order_id}: код для баркода {barcode} уже использован или закреплён за другим заказом")
                 continue
             code = codes.get(barcode)
             if not code:
@@ -200,6 +201,7 @@ def _prepare_marking(client, config, real_writes, logger):
                 logger.info("DRY RUN: SGTIN будет закреплён за orderId=%s barcode=%s",
                             order_id, barcode)
     state["eligible_orders"] = eligible
+    state["used_barcodes"] = sorted(used_barcodes if confirmed else set(state.get("used_barcodes", [])))
     _save_marking_state(state_path, state)
     return {"eligible": len(eligible), "assigned": assigned, "errors": errors}
 
