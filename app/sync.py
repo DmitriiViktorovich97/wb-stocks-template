@@ -17,12 +17,12 @@ def utc_now():
 def _load_marking_state(path):
     file_path = Path(path)
     if not file_path.is_file():
-        return {"eligible_orders": {}}
+        return {"eligible_orders": {}, "used_barcodes": []}
     try:
         data = json.loads(file_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("state must be object")
-        data.setdefault("eligible_orders", {})
+        data.setdefault("eligible_orders", {})\n        data.setdefault("used_barcodes", [])
         return data
     except (OSError, ValueError) as error:
         raise RuntimeError(f"Не удалось прочитать состояние маркировки {file_path}: {error}")
@@ -164,7 +164,7 @@ def _prepare_marking(client, config, real_writes, logger):
     assigned = 0
     if confirmed:
         meta_by_id = client.get_order_meta([int(order["id"]) for order, _ in confirmed])
-        used_barcodes = set()
+        used_barcodes = set(state.get("used_barcodes", []))
         for order, candidate in confirmed:
             order_id = int(order["id"])
             details = meta_by_id.get(order_id, [])
