@@ -128,7 +128,7 @@ def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger):
     return targets
 
 
-def _prepare_marking(client, config, real_writes, logger):
+def _prepare_marking(client, config, real_writes, logger, orders=None, statuses=None):
     """Запоминает доступность SGTIN у новых заказов и прикрепляет к confirm."""
     state_path = getattr(config, "MARKING_STATE_FILE", "./marking_state.json")
     state = _load_marking_state(state_path)
@@ -157,9 +157,11 @@ def _prepare_marking(client, config, real_writes, logger):
             continue
         eligible[order_id] = {"barcode": matching[0], "article": article}
 
-    orders = client.get_fbs_orders()
-    order_ids = [int(order["id"]) for order in orders if order.get("id") is not None]
-    statuses = client.get_order_statuses(order_ids) if order_ids else {}
+    if orders is None:
+        orders = client.get_fbs_orders()
+    if statuses is None:
+        order_ids = [int(order["id"]) for order in orders if order.get("id") is not None]
+        statuses = client.get_order_statuses(order_ids) if order_ids else {}
     confirmed = []
     for order in orders:
         order_id = str(order.get("id"))
@@ -287,7 +289,7 @@ def run_sync(config, logger=None, dry_run=None):
                         f"Остановка прохода: API отклонил авторизацию (HTTP {error.status_code})"
                     ) from error
 
-        marking = _prepare_marking(client, config, real_writes, logger)
+        marking = _prepare_marking(client, config, real_writes, logger, orders, statuses)
         result["marking_assigned"] = marking["assigned"]
         result["errors"].extend(marking["errors"])
         result["status"] = "completed" if not result["errors"] else "completed_with_errors"
