@@ -10,13 +10,13 @@ if (Test-Path $archive) {
 
 $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
 if (-not $tar) {
-    throw "Не найден tar.exe. Используйте актуальную Windows с встроенной командой tar."
+    throw "tar.exe was not found. Use a Windows version with the built-in tar command."
 }
 
 $required = @("README.md", "AI_SESSION_ROUND_2.md", ".git/HEAD")
 foreach ($item in $required) {
     if (-not (Test-Path $item)) {
-        throw "Для архива не найден обязательный файл: $item"
+        throw "Required archive file is missing: $item"
     }
 }
 
@@ -35,8 +35,7 @@ $paths = @(
     "AI_SESSION_ROUND_2.md"
 )
 
-# История Git включена для проверки хода разработки. Локальные секреты
-# и runtime-состояние не должны попасть в архив.
+# Include Git history, but exclude secrets and local runtime state.
 $tarArgs = @(
     "-a", "-c", "-f", $archive,
     "--exclude=.env",
@@ -51,25 +50,26 @@ $tarArgs = @(
 
 & $tar.Source @tarArgs
 if ($LASTEXITCODE -ne 0) {
-    throw "Не удалось создать ZIP через tar.exe."
+    throw "Failed to create ZIP archive with tar.exe."
 }
 
 $entries = & $tar.Source "-tf" $archive
 if ($LASTEXITCODE -ne 0) {
     Remove-Item $archive -Force
-    throw "Не удалось проверить содержимое ZIP."
+    throw "Failed to inspect ZIP archive."
 }
 
 foreach ($item in @(".git/HEAD", "README.md", "AI_SESSION_ROUND_2.md")) {
     if ($entries -notcontains $item) {
         Remove-Item $archive -Force
-        throw "В архив не попал обязательный файл: $item"
+        throw "Required file is missing from archive: $item"
     }
 }
+
 foreach ($forbidden in @(".env", "state.json", "marking_state.json")) {
     if ($entries -contains $forbidden) {
         Remove-Item $archive -Force
-        throw "В архив ошибочно попал локальный файл: $forbidden"
+        throw "Local/private file was included in archive: $forbidden"
     }
 }
 
@@ -77,10 +77,10 @@ $size = (Get-Item $archive).Length
 $sizeMb = [math]::Round($size / 1MB, 2)
 if ($size -gt 20MB) {
     Remove-Item $archive -Force
-    throw "Архив превышает лимит 20 МБ: $sizeMb МБ"
+    throw "Archive exceeds 20 MB: $sizeMb MB"
 }
 
-Write-Host "Архив создан: $archive"
-Write-Host "Размер: $sizeMb МБ"
-Write-Host "Включены исходники, тесты, данные задания, README, AI session и история Git."
-Write-Host "Исключены .env, виртуальное окружение, логи и runtime-состояние."
+Write-Host "Archive created: $archive"
+Write-Host "Size: $sizeMb MB"
+Write-Host "Included: source, tests, task data, README, AI session report, Git history."
+Write-Host "Excluded: .env, virtual environment, logs, runtime state."
