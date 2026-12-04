@@ -74,7 +74,11 @@ def _meta_sgtin_values(meta_details):
             continue
         key = str(item.get("key") or item.get("type") or "").lower()
         if key == "sgtin" and item.get("value"):
-            values.add(str(item["value"]))
+            raw_value = item["value"]
+            if isinstance(raw_value, list):
+                values.update(str(value) for value in raw_value if value)
+            else:
+                values.add(str(raw_value))
     return values
 
 
