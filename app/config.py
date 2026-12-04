@@ -31,14 +31,39 @@ def env_bool(name, default):
     raise SystemExit(f"Настройка {name} должна быть true или false")
 
 
+def parse_warehouse_map(raw):
+    result = {}
+    for pair in str(raw).split(","):
+        if not pair.strip():
+            continue
+        if ":" not in pair:
+            raise SystemExit("WB_WAREHOUSE_MAP: ожидается формат Название:ID,Название:ID")
+        name, warehouse_id = pair.rsplit(":", 1)
+        name, warehouse_id = name.strip(), warehouse_id.strip()
+        if not name or not warehouse_id or not warehouse_id.isdigit():
+            raise SystemExit(f"Некорректная запись склада: {pair}")
+        result[name] = warehouse_id
+    if not result:
+        raise SystemExit("WB_WAREHOUSE_MAP не должен быть пустым")
+    return result
+
+
 _load_dotenv()
 
 TOKEN = env("WB_TOKEN", required=True)
 MARKETPLACE_URL = env("WB_MARKETPLACE_URL", required=True).rstrip("/")
 CONTENT_URL = env("WB_CONTENT_URL", required=True).rstrip("/")
 COMMON_URL = env("WB_COMMON_URL", required=True).rstrip("/")
-WAREHOUSE_ID = env("WB_WAREHOUSE_ID", required=True)
-STOCKS_CSV = env("STOCKS_CSV", "./data/stocks_test.csv")
+WAREHOUSE_MAP = parse_warehouse_map(
+    env("WB_WAREHOUSE_MAP", "Основной:200272,Подольск:806813")
+)
+STOCKS_CSV = env("STOCKS_CSV", "./data/stocks (2).csv")
+MARKING_CODES_FILE = env("MARKING_CODES_FILE", "./data/коды_маркировки.txt")
+MARKED_ARTICLES = {
+    value.strip() for value in env("MARKED_ARTICLES", "TS-0163,TS-0482").split(",")
+    if value.strip()
+}
+MARKING_STATE_FILE = env("MARKING_STATE_FILE", "./marking_state.json")
 INTERVAL = int(env("INTERVAL_SECONDS", "60"))
 STATUS_PORT = int(env("STATUS_PORT", "8080"))
 LOG_FILE = env("LOG_FILE", "./logs/sync.log")
