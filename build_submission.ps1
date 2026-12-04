@@ -13,6 +13,13 @@ if (-not $tar) {
     throw "Не найден tar.exe. Используйте актуальную Windows с встроенной командой tar."
 }
 
+$required = @("README.md", "AI_SESSION_ROUND_2.md", ".git/HEAD")
+foreach ($item in $required) {
+    if (-not (Test-Path $item)) {
+        throw "Для архива не найден обязательный файл: $item"
+    }
+}
+
 $paths = @(
     ".git",
     "README.md",
@@ -24,15 +31,12 @@ $paths = @(
     "tests",
     "data",
     "build_submission.ps1",
-    "CHATGPT_SESSION.md"
+    "CHATGPT_SESSION.md",
+    "AI_SESSION_ROUND_2.md"
 )
 
-# Отчёт текущего раунда добавляется в архив, если он уже подготовлен.
-if (Test-Path "ROUND_1_AI_SESSION.md") {
-    $paths += "ROUND_1_AI_SESSION.md"
-}
-
-# Архив включает историю Git, но не локальные секреты и временные файлы.
+# История Git включена для проверки хода разработки. Локальные секреты
+# и runtime-состояние не должны попасть в архив.
 $tarArgs = @(
     "-a", "-c", "-f", $archive,
     "--exclude=.env",
@@ -40,7 +44,9 @@ $tarArgs = @(
     "--exclude=__pycache__",
     "--exclude=*.pyc",
     "--exclude=logs",
-    "--exclude=state.json"
+    "--exclude=state.json",
+    "--exclude=marking_state.json",
+    "--exclude=*.tmp"
 ) + $paths
 
 & $tar.Source @tarArgs
@@ -54,22 +60,21 @@ if ($LASTEXITCODE -ne 0) {
     throw "Не удалось проверить содержимое ZIP."
 }
 
-if ($entries -notcontains ".git/HEAD") {
-    Remove-Item $archive -Force
-    throw "В архив не попала папка .git."
+foreach ($item in @(".git/HEAD", "README.md", "AI_SESSION_ROUND_2.md")) {
+    if ($entries -notcontains $item) {
+        Remove-Item $archive -Force
+        throw "В архив не попал обязательный файл: $item"
+    }
 }
-if ($entries -notcontains "README.md") {
-    Remove-Item $archive -Force
-    throw "В архив не попал README.md."
-}
-if ($entries -contains ".env") {
-    Remove-Item $archive -Force
-    throw "В архив ошибочно попал .env."
+foreach ($forbidden in @(".env", "state.json", "marking_state.json")) {
+    if ($entries -contains $forbidden) {
+        Remove-Item $archive -Force
+        throw "В архив ошибочно попал локальный файл: $forbidden"
+    }
 }
 
 $size = (Get-Item $archive).Length
 $sizeMb = [math]::Round($size / 1MB, 2)
-
 if ($size -gt 20MB) {
     Remove-Item $archive -Force
     throw "Архив превышает лимит 20 МБ: $sizeMb МБ"
@@ -77,5 +82,5 @@ if ($size -gt 20MB) {
 
 Write-Host "Архив создан: $archive"
 Write-Host "Размер: $sizeMb МБ"
-Write-Host "В архив включены исходники, тесты, README и история Git (.git)."
-Write-Host "Локальные секреты, виртуальное окружение, логи и state.json исключены."
+Write-Host "Включены исходники, тесты, данные задания, README, AI session и история Git."
+Write-Host "Исключены .env, виртуальное окружение, логи и runtime-состояние."
