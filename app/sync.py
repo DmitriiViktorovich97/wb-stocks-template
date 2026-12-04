@@ -85,13 +85,20 @@ def _build_targets(stocks, barcode_map, warehouse_map, order_counts, logger):
         )
 
     by_warehouse_chrt = {}
+    missing_barcodes = []
     for (warehouse_name, barcode), amount in stocks.items():
         chrt_id = barcode_map.get(barcode)
         if chrt_id is None:
-            logger.error("Баркод %s на складе '%s' отсутствует в карточках WB; строка пропущена",
-                         barcode, warehouse_name)
+            missing_barcodes.append(f"{barcode} (склад {warehouse_name})")
             continue
         by_warehouse_chrt.setdefault((warehouse_name, chrt_id), []).append((barcode, amount))
+    if missing_barcodes:
+        preview = ", ".join(sorted(missing_barcodes)[:20])
+        suffix = "..." if len(missing_barcodes) > 20 else ""
+        raise RuntimeError(
+            f"Не найдены карточки WB для {len(missing_barcodes)} записей: {preview}{suffix}. "
+            "Обновления остатков не отправлялись."
+        )
 
     targets = []
     for (warehouse_name, chrt_id), items in sorted(by_warehouse_chrt.items()):
