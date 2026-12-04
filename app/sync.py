@@ -242,6 +242,13 @@ def run_sync(config, logger=None, dry_run=None):
         orders = client.get_fbs_orders()
         ids = [int(order["id"]) for order in orders if order.get("id") is not None]
         statuses = client.get_order_statuses(ids) if ids else {}
+        missing_statuses = sorted(set(ids) - set(statuses))
+        if missing_statuses:
+            preview = ", ".join(str(value) for value in missing_statuses[:20])
+            raise RuntimeError(
+                f"WB не вернул статусы для {len(missing_statuses)} заказов: {preview}. "
+                "Синхронизация остановлена, чтобы не рассчитать остатки без заказов."
+            )
         order_counts = {}
         for order in orders:
             order_id = int(order.get("id", 0))
