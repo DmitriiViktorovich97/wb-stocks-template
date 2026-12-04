@@ -36,7 +36,7 @@ The four full SGTIN strings in `data/коды_маркировки.txt` were par
 - Added explicit warehouse mapping: `Основной` → `200272`, `Подольск` → `806813`.
 - Added FBS order retrieval for the last 90 days, pagination, status lookup, and per-`warehouseId` / `chrtId` order counting. Only `new` and `confirm` supplier statuses are deducted. `complete` orders are already in delivery and are not deducted again; canceled orders are excluded.
 - Final stock is `max(0, CSV stock - active FBS orders on that same seller warehouse)`.
-- Added FBS SGTIN endpoints and a persistent local eligibility/consumption state. The service first records SGTIN availability from new orders' `requiredMeta` / `optionalMeta`, then attaches a code only after the order reaches `confirm`. It does not create supplies, change order statuses, cancel orders, or reuse a code.
+- Added FBS SGTIN endpoints and a persistent local eligibility/consumption state. The service first records SGTIN availability from new orders' `requiredMeta` / `optionalMeta`, then attaches a code only after the order reaches `confirm`. Multiple unique SGTIN serials for one GTIN are supported; consumed codes are tracked by SHA-256 fingerprints, and marking values are redacted from HTTP request/response logs. It does not create supplies, change order statuses, cancel orders, or reuse a code.
 - Updated configuration, README, tests, ignore rules, and the ZIP submission script.
 - Kept the two-key real-write protection: `DRY_RUN=false` and `ALLOW_REAL_WRITES=true` are both required. Manual checks and `--once` remain dry-run.
 
