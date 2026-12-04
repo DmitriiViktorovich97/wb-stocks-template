@@ -54,15 +54,16 @@ class WBClient:
     def _redact(self, value):
         return str(value).replace(self.token, "***REDACTED***") if self.token else str(value)
 
-    def request(self, method, url, *, json_body=None, retry_transient=True):
+    def request(self, method, url, *, json_body=None, retry_transient=True, sensitive_body=False):
         attempt = 0
         while True:
             attempt += 1
             safe_headers = dict(self.session.headers)
             safe_headers["Authorization"] = "***REDACTED***"
+            logged_body = {"sgtins": ["***REDACTED***"]} if sensitive_body else json_body
             self.logger.info(
                 "HTTP REQUEST attempt=%s method=%s url=%s headers=%s json=%s",
-                attempt, method, url, safe_headers, json_body,
+                attempt, method, url, safe_headers, logged_body,
             )
             try:
                 response = self.session.request(
@@ -285,4 +286,5 @@ class WBClient:
             "PUT",
             f"{self.marketplace_url}/api/v3/orders/{int(order_id)}/meta/sgtin",
             json_body={"sgtins": [code]},
+            sensitive_body=True,
         )
